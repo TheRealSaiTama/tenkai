@@ -35,6 +35,7 @@ export interface StateMachineOutput {
   rightEffect: HandEffect
   comboState: ComboFsmState
   crowHidden: boolean
+  crowComboTriggered: boolean
   hollowPurpleFlash: boolean
   hollowPurpleMergeTriggered: boolean
 }
@@ -70,6 +71,7 @@ export class GestureStateMachine {
   private sealCandidate: 'seal_a' | 'seal_b' | 'seal_c' | null = null
   private sealCandidateStartMs = 0
   private crowHidden = false
+  private crowComboTriggeredThisFrame = false
 
   getConfig(): GestureTunerConfig {
     return { ...this.config }
@@ -124,12 +126,14 @@ export class GestureStateMachine {
     this.sealCandidate = null
     this.sealCandidateStartMs = 0
     this.crowHidden = false
+    this.crowComboTriggeredThisFrame = false
   }
 
   update(input: StateMachineInput): StateMachineOutput {
     const { nowMs, twoHandClass, leftHandClass, rightHandClass, leftVisible, rightVisible, palmDistance } =
       input
 
+    this.crowComboTriggeredThisFrame = false
     this.updateDomainDebouncer(nowMs, twoHandClass)
     this.updatePerHandOrbs(nowMs, leftHandClass, rightHandClass, leftVisible, rightVisible)
     this.updateComboFsm(nowMs, twoHandClass)
@@ -177,6 +181,7 @@ export class GestureStateMachine {
       rightEffect,
       comboState: this.comboState,
       crowHidden: this.crowHidden,
+      crowComboTriggered: this.crowComboTriggeredThisFrame,
       hollowPurpleFlash,
       hollowPurpleMergeTriggered,
     }
@@ -311,6 +316,7 @@ export class GestureStateMachine {
         this.comboState = 'TRIGGERED'
         this.comboLastStepMs = nowMs
         this.crowHidden = !this.crowHidden
+        this.crowComboTriggeredThisFrame = true
       } else {
         this.comboState = 'SEAL_B'
         this.comboLastStepMs = nowMs
@@ -322,6 +328,7 @@ export class GestureStateMachine {
       this.comboState = 'TRIGGERED'
       this.comboLastStepMs = nowMs
       this.crowHidden = !this.crowHidden
+      this.crowComboTriggeredThisFrame = true
     }
   }
 }

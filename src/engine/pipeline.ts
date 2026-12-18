@@ -20,12 +20,14 @@ import {
 } from '../math/handFeatures'
 import { HandSmoother } from '../math/oneEuroFilter'
 import { TenkaiCompositor, type ActiveDomain } from '../vfx/compositor'
-import { MaskBuffer } from '../vision/maskBuffer'
+import { DEFAULT_CROW_COUNT } from '../vfx/effects/crowFlock'
+import { MaskBuffer, type SilhouetteBox } from '../vision/maskBuffer'
 import { TRACKER_HEIGHT, TRACKER_WIDTH, VisionTracker } from '../vision/tracker'
 import { WebcamController } from '../vision/webcam'
 import type {
   CameraLocks,
   ComboFsmState,
+  CrowTransitionState,
   DelegateMode,
   GestureBankKind,
   GestureClass,
@@ -159,6 +161,12 @@ export class TenkaiPipeline {
   private cheekLightIntensity = 1.0
   private hollowPurpleStage: HollowPurpleStage = 'IDLE'
   private hollowPurpleProgress = 0
+  private crowState: CrowTransitionState = 'VISIBLE'
+  private crowProgress = 0
+  private activeCrowCount = 0
+  private crowCountSetting = DEFAULT_CROW_COUNT
+  private liveSilhouetteBox: SilhouetteBox | null = null
+  private plateNudgeUntilMs = 0
   private errorBanner: string | null = null
   private modelsReady = false
   private activeDelegate: DelegateMode = 'GPU'
@@ -307,6 +315,7 @@ export class TenkaiPipeline {
             : this.inferenceEmaMs * 0.85 + trackerOut.inferenceMs * 0.15
 
         this.smoothedHands = this.updateSmoothedHands(trackerOut.hands, nowMs)
+        this.liveSilhouetteBox = this.maskBuffer.computeSilhouetteBox(4, 0.45)
       }
 
       this.evaluateGestures(nowMs)
@@ -326,16 +335,24 @@ export class TenkaiPipeline {
       leftEffect: this.leftEffect,
       rightEffect: this.rightEffect,
       hands: this.smoothedHands,
-      dissolve: 0,
+      liveBox: this.liveSilhouetteBox,
     })
 
     const hpState = this.compositor.getHollowPurpleState()
     this.hollowPurpleStage = hpState.stage
     this.hollowPurpleProgress = hpState.progress
+
+    const crowInfo = this.compositor.getCrowState()
+    this.crowState = crowInfo.state
+    this.crowProgress = crowInfo.progress
+    this.activeCrowCount = crowInfo.activeCrows
+    this.crowCountSetting = crowInfo.crowCountSetting
+    this.crowHidden = crowInfo.state === 'HIDDEN' || crowInfo.state === 'DISAPPEARING'
+
     if (hpState.stage !== 'IDLE') {
       this.hollowPurpleFlash = true
       this.vfxState = 'HOLLOW_PURPLE'
-    } else if (this.vfxState === 'HOLLOW_PURPLE') {
+    } else {
       this.hollowPurpleFlash = false
       this.vfxState = this.crowHidden
         ? 'CROW_VANISH'
@@ -499,11 +516,13 @@ export class TenkaiPipeline {
     this.leftEffect = fsmOut.leftEffect
     this.rightEffect = fsmOut.rightEffect
     this.comboState = fsmOut.comboState
-    this.crowHidden = fsmOut.crowHidden
     this.hollowPurpleFlash = fsmOut.hollowPurpleFlash
 
     if (fsmOut.hollowPurpleMergeTriggered) {
       this.compositor.triggerHollowPurple(nowMs, this.smoothedHands)
+    }
+    if (fsmOut.crowComboTriggered) {
+      this.triggerCrowTransition(nowMs)
     }
   }
 
@@ -677,8 +696,30 @@ export class TenkaiPipeline {
     }
   }
 
+  private triggerCrowTransition(nowMs: number): void {
+    const started = this.compositor.triggerCrowToggle(nowMs, this.liveSilhouetteBox)
+    if (started) {
+      const next = this.compositor.getCrowState()
+      this.crowState = next.state
+      if (
+        next.state === 'DISAPPEARING' &&
+        !this.stageMode &&
+        !this.hasBgPlate &&
+        this.activeDomain === 'NONE'
+      ) {
+        this.plateNudgeUntilMs = nowMs + 3800
+      }
+      this.emitTelemetry(true)
+    }
+  }
+
   toggleCrowVanish(): void {
-    this.stateMachine.toggleCrowVanish()
+    this.triggerCrowTransition(performance.now())
+  }
+
+  setCrowCount(count: number): void {
+    this.compositor.setCrowCount(count)
+    this.crowCountSetting = this.compositor.getCrowState().crowCountSetting
     this.emitTelemetry(true)
   }
 
@@ -691,11 +732,16 @@ export class TenkaiPipeline {
     this.rightEffect = 'NONE'
     this.comboState = 'IDLE'
     this.crowHidden = false
+    this.crowState = 'VISIBLE'
+    this.crowProgress = 0
+    this.activeCrowCount = 0
+    this.plateNudgeUntilMs = 0
     this.hollowPurpleFlash = false
     this.hollowPurpleStage = 'IDLE'
     this.hollowPurpleProgress = 0
     this.smoother.resetAll()
     this.maskBuffer.reset()
+    this.liveSilhouetteBox = null
     this.cancelBackgroundCapture()
     this.emitTelemetry(true)
   }
@@ -872,6 +918,7 @@ export class TenkaiPipeline {
 
   startBackgroundCapture(): void {
     this.cancelBackgroundCapture()
+    this.plateNudgeUntilMs = 0
     this.bgCountdown = 3
     this.emitTelemetry(true)
 
@@ -972,6 +1019,11 @@ export class TenkaiPipeline {
       cheekLightIntensity: this.cheekLightIntensity,
       hollowPurpleStage: this.hollowPurpleStage,
       hollowPurpleProgress: Number(this.hollowPurpleProgress.toFixed(2)),
+      crowState: this.crowState,
+      crowProgress: Number(this.crowProgress.toFixed(2)),
+      activeCrowCount: this.activeCrowCount,
+      crowCountSetting: this.crowCountSetting,
+      plateNudgeToast: !this.stageMode && nowMs < this.plateNudgeUntilMs,
       gesture,
     })
   }

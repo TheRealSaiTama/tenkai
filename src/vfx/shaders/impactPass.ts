@@ -5,6 +5,7 @@ export const ImpactShader = {
     tDiffuse: { value: null },
     uImpact: { value: 0 },
     uChromatic: { value: 0 },
+    uInkVignette: { value: 0 },
     uShakeOffset: { value: new THREE.Vector2(0, 0) },
     uZoom: { value: 1 },
     uOriginUv: { value: new THREE.Vector2(0.5, 0.5) },
@@ -24,6 +25,7 @@ precision highp float;
 uniform sampler2D tDiffuse;
 uniform float uImpact;
 uniform float uChromatic;
+uniform float uInkVignette;
 uniform vec2 uShakeOffset;
 uniform float uZoom;
 uniform vec2 uOriginUv;
@@ -71,6 +73,12 @@ void main() {
 
     float flashPattern = mix(bw, 1.0 - bw, speedLine * 0.85);
     color = mix(color, vec3(flashPattern), clamp(uImpact, 0.0, 1.0));
+  }
+
+  if (uInkVignette > 0.001) {
+    float dEdge = length((safeUv - 0.5) * vec2(1.25, 1.0));
+    float vig = smoothstep(0.25, 0.85, dEdge) * clamp(uInkVignette, 0.0, 1.0);
+    color = mix(color, vec3(0.01, 0.01, 0.018), vig * 0.78);
   }
 
   gl_FragColor = vec4(color, 1.0);

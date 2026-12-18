@@ -4,11 +4,14 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import type {
+  CrowTransitionState,
   HandEffect,
   HollowPurpleStage,
   OrbAnchor,
   SmoothedHand,
 } from '../engine/types'
+import type { SilhouetteBox } from '../vision/maskBuffer'
+import { CrowFlockEffect, DEFAULT_CROW_COUNT } from './effects/crowFlock'
 import { HollowPurpleEffect } from './effects/hollowPurple'
 import { createCompositeMaterial } from './shaders/compositePass'
 import { createDomainShrineMaterial } from './shaders/domainShrine'
@@ -32,7 +35,7 @@ export interface CompositorFrameInput {
   leftEffect: HandEffect
   rightEffect: HandEffect
   hands: SmoothedHand[]
-  dissolve?: number
+  liveBox: SilhouetteBox | null
 }
 
 const DOMAIN_RT_WIDTH = 960
@@ -63,6 +66,7 @@ export class TenkaiCompositor {
   private readonly leftOrbMat: THREE.ShaderMaterial
   private readonly rightOrbMat: THREE.ShaderMaterial
   private readonly hollowPurple: HollowPurpleEffect
+  private readonly crowFlock: CrowFlockEffect
 
   private readonly domainScene: THREE.Scene
   private readonly domainQuad: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>
@@ -106,6 +110,10 @@ export class TenkaiCompositor {
 
   private hpStage: HollowPurpleStage = 'IDLE'
   private hpProgress = 0
+  private crowState: CrowTransitionState = 'VISIBLE'
+  private crowProgress = 0
+  private activeCrowCount = 0
+  private crowCountSetting = DEFAULT_CROW_COUNT
   private disposed = false
 
   constructor(canvas: HTMLCanvasElement, width = 1280, height = 720) {
@@ -149,6 +157,7 @@ export class TenkaiCompositor {
     this.compositeScene.add(this.rightOrbMesh)
 
     this.hollowPurple = new HollowPurpleEffect(this.compositeScene, this.quadGeometry)
+    this.crowFlock = new CrowFlockEffect()
 
     this.domainScene = new THREE.Scene()
     this.domainVoidMaterial = createDomainVoidMaterial()
@@ -174,7 +183,7 @@ export class TenkaiCompositor {
           : THREE.UnsignedByteType,
         minFilter: THREE.LinearFilter,
         magFilter: THREE.LinearFilter,
-        depthBuffer: false,
+        depthBuffer: true,
         stencilBuffer: false,
       },
     )
@@ -185,6 +194,11 @@ export class TenkaiCompositor {
 
     const renderPass = new RenderPass(this.compositeScene, this.orthoCamera)
     this.composer.addPass(renderPass)
+
+    const crowRenderPass = new RenderPass(this.crowFlock.scene, this.crowFlock.camera)
+    crowRenderPass.clear = false
+    crowRenderPass.clearDepth = true
+    this.composer.addPass(crowRenderPass)
 
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(width, height),
@@ -311,8 +325,32 @@ export class TenkaiCompositor {
     )
   }
 
+  triggerCrowToggle(nowMs: number, liveBox: SilhouetteBox | null): boolean {
+    return this.crowFlock.triggerToggle(nowMs, liveBox)
+  }
+
+  setCrowCount(count: number): void {
+    this.crowFlock.setCrowCount(count)
+    this.crowCountSetting = this.crowFlock.getCrowCount()
+  }
+
+  getCrowState(): {
+    state: CrowTransitionState
+    progress: number
+    activeCrows: number
+    crowCountSetting: number
+  } {
+    return {
+      state: this.crowState,
+      progress: this.crowProgress,
+      activeCrows: this.activeCrowCount,
+      crowCountSetting: this.crowCountSetting,
+    }
+  }
+
   resetEffects(): void {
     this.hollowPurple.reset()
+    this.crowFlock.reset()
     this.leftOrbOpacity = 0
     this.rightOrbOpacity = 0
     this.leftOrbScaleLerp = 0.35
@@ -321,6 +359,9 @@ export class TenkaiCompositor {
     this.rightOrbMesh.visible = false
     this.hpStage = 'IDLE'
     this.hpProgress = 0
+    this.crowState = 'VISIBLE'
+    this.crowProgress = 0
+    this.activeCrowCount = 0
     this.domainProgress = 0
     this.displayDomain = 'NONE'
     this.lastDomain = 'NONE'
@@ -369,6 +410,8 @@ export class TenkaiCompositor {
     this.composer.setPixelRatio(dpr)
     this.composer.setSize(width, height)
     this.bloomPass.setSize(width, height)
+    this.crowFlock.camera.aspect = width / height
+    this.crowFlock.camera.updateProjectionMatrix()
   }
 
   render(input: CompositorFrameInput): void {
@@ -526,6 +569,11 @@ export class TenkaiCompositor {
       this.compositeMaterial.uniforms.uPurpleOrbStrength.value = 0
     }
 
+    const crowOut = this.crowFlock.update(input.nowMs, input.liveBox)
+    this.crowState = crowOut.state
+    this.crowProgress = crowOut.progress
+    this.activeCrowCount = crowOut.activeCrows
+
     this.compositeMaterial.uniforms.uCheekLightIntensity.value =
       this.cheekLightIntensity
     this.compositeMaterial.uniforms.uDomainProgress.value = this.domainProgress
@@ -533,9 +581,9 @@ export class TenkaiCompositor {
     this.compositeMaterial.uniforms.uResolution.value.set(this.width, this.height)
     this.compositeMaterial.uniforms.uTime.value = elapsedSec
     this.compositeMaterial.uniforms.uRimIntensity.value = this.rimIntensity
-    this.compositeMaterial.uniforms.uDissolve.value = input.dissolve ?? 0
+    this.compositeMaterial.uniforms.uDissolve.value = crowOut.dissolve
 
-    this.updateImpactUniforms(input.nowMs, elapsedSec, hpEffects)
+    this.updateImpactUniforms(input.nowMs, elapsedSec, hpEffects, crowOut)
     this.composer.render()
   }
 
@@ -671,6 +719,7 @@ export class TenkaiCompositor {
     nowMs: number,
     elapsedSec: number,
     hpEffects: ReturnType<HollowPurpleEffect['update']>,
+    crowOut: ReturnType<CrowFlockEffect['update']>,
   ): void {
     const sinceImpact = nowMs - this.impactStartMs
     const impactActive = sinceImpact >= 0 && sinceImpact <= IMPACT_DURATION_MS
@@ -700,9 +749,10 @@ export class TenkaiCompositor {
       domainChromatic,
       hpEffects.chromatic,
     )
+    this.impactPass.uniforms.uInkVignette.value = crowOut.inkVignette
     this.impactPass.uniforms.uShakeOffset.value.set(
-      domainShakeX + hpEffects.shakeX,
-      domainShakeY + hpEffects.shakeY,
+      domainShakeX + hpEffects.shakeX + crowOut.shakeX,
+      domainShakeY + hpEffects.shakeY + crowOut.shakeY,
     )
     this.impactPass.uniforms.uZoom.value = Math.max(domainZoom, hpEffects.zoom)
     this.impactPass.uniforms.uOriginUv.value.copy(
@@ -735,6 +785,7 @@ export class TenkaiCompositor {
     }
 
     this.hollowPurple.dispose()
+    this.crowFlock.dispose()
     this.leftOrbMat.dispose()
     this.rightOrbMat.dispose()
     this.domainRenderTarget.dispose()

@@ -53,6 +53,11 @@ const INITIAL_TELEMETRY: TelemetrySnapshot = {
   cheekLightIntensity: 1.0,
   hollowPurpleStage: 'IDLE',
   hollowPurpleProgress: 0,
+  crowState: 'VISIBLE',
+  crowProgress: 0,
+  activeCrowCount: 0,
+  crowCountSetting: 120,
+  plateNudgeToast: false,
   gesture: {
     twoHandClass: 'neutral',
     twoHandConfidences: {
@@ -302,6 +307,14 @@ function StudioView() {
                   </span>
                 </div>
               )}
+
+            {telemetry.plateNudgeToast && (
+              <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 border border-[#F59E0B]/50 bg-[#0B0D11]/90 px-3 py-1.5">
+                <span className="font-mono-tech text-[11px] tracking-wider text-[#F59E0B]">
+                  NO CLEAN PLATE · STEP OUT &amp; PRESS [B] TO CAPTURE ROOM
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="w-full max-w-[1120px]">
@@ -535,6 +548,37 @@ function StudioView() {
                   className="accent-[#F43F5E]"
                 />
               </label>
+
+              <label className="font-mono-tech flex flex-col gap-1 text-[10px] text-white/70">
+                <div className="flex justify-between">
+                  <span>Crow Count</span>
+                  <span className="text-[#F43F5E]">{telemetry.crowCountSetting}</span>
+                </div>
+                <input
+                  type="range"
+                  min={50}
+                  max={220}
+                  step={5}
+                  value={telemetry.crowCountSetting}
+                  onChange={(e) =>
+                    pipelineRef.current?.setCrowCount(Number(e.target.value))
+                  }
+                  className="accent-[#F43F5E]"
+                />
+              </label>
+
+              <button
+                type="button"
+                onClick={() => pipelineRef.current?.toggleCrowVanish()}
+                className={`font-mono-tech flex items-center justify-between border px-3 py-1.5 text-xs transition ${
+                  telemetry.crowState !== 'VISIBLE'
+                    ? 'border-[#F43F5E] bg-[#F43F5E]/15 text-[#F43F5E]'
+                    : 'border-white/[0.08] bg-[#11141B] text-[#E6EAF0] hover:border-[#F43F5E]/50'
+                }`}
+              >
+                <span>Crow Toggle ({telemetry.crowState})</span>
+                <span className="text-[10px] opacity-60">[6]</span>
+              </button>
             </section>
 
             <section className="flex flex-col gap-1.5 border-t border-white/[0.08] pt-3">

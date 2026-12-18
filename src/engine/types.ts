@@ -31,6 +31,8 @@ export type OrbAnchor = 'palm' | 'index'
 
 export type HollowPurpleStage = 'IDLE' | 'CONVERGING' | 'SNAP' | 'BLAST' | 'DISSIPATE'
 
+export type CrowTransitionState = 'VISIBLE' | 'DISAPPEARING' | 'HIDDEN' | 'RESPAWNING'
+
 export type ComboFsmState = 'IDLE' | 'SEAL_A' | 'SEAL_B' | 'SEAL_C' | 'TRIGGERED'
 
 export interface CameraLocks {
@@ -148,5 +150,10 @@ export interface TelemetrySnapshot {
   cheekLightIntensity: number
   hollowPurpleStage: HollowPurpleStage
   hollowPurpleProgress: number
+  crowState: CrowTransitionState
+  crowProgress: number
+  activeCrowCount: number
+  crowCountSetting: number
+  plateNudgeToast: boolean
   gesture: GestureTelemetry
 }

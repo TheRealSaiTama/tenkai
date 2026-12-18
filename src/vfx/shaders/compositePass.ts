@@ -55,6 +55,18 @@ float noise(vec2 p) {
   );
 }
 
+float fbm(vec2 p) {
+  float value = 0.0;
+  float amp = 0.5;
+  mat2 rot = mat2(0.8, -0.6, 0.6, 0.8);
+  for (int i = 0; i < 4; i++) {
+    value += amp * noise(p);
+    p = rot * p * 2.04;
+    amp *= 0.5;
+  }
+  return value;
+}
+
 vec2 toVideoUv(vec2 screenUv) {
   float mx = uMirrored > 0.5 ? 1.0 - screenUv.x : screenUv.x;
   return vec2(
@@ -118,17 +130,44 @@ void main() {
     edgeGrad = smoothstep(0.06, 0.48, rawGrad) * smoothstep(0.08, 0.55, mCenter);
   }
 
+  float dissolve = clamp(uDissolve, 0.0, 1.0);
+  float visibilityScale = 1.0 - dissolve;
   float aspect = uResolution.x / max(uResolution.y, 1.0);
-  vec3 orbLight = computeOrbLightCast(aspect, personAlpha, edgeGrad);
+
+  vec3 orbLight = computeOrbLightCast(aspect, personAlpha, edgeGrad) * visibilityScale;
   vec3 litLiveColor = liveColor + orbLight * (1.0 - liveColor * 0.35);
 
-  vec3 cleanBg = uHasPlate > 0.5
+  float dissolveMask = 1.0;
+  float inkBorder = 0.0;
+  if (dissolve > 0.001) {
+    vec2 nCoord = vUv * vec2(aspect, 1.0);
+    float f = fbm(nCoord * 6.5 + vec2(0.0, -uTime * 0.25));
+    float grain = noise(nCoord * 28.0 + vec2(uTime * 0.7, -uTime * 1.1));
+    float n = f * 0.72 + grain * 0.28;
+    float thresh = dissolve * 1.18 - 0.09;
+    dissolveMask = smoothstep(thresh - 0.085, thresh + 0.045, n) * (1.0 - smoothstep(0.95, 1.0, dissolve));
+
+    float edgeFactor = smoothstep(0.0, 0.45, dissolveMask) * (1.0 - smoothstep(0.45, 0.96, dissolveMask));
+    float speckle = step(0.58, hash21(floor(vUv * uResolution * 0.4)));
+    inkBorder = clamp(edgeFactor * (0.75 + 0.65 * speckle), 0.0, 1.0);
+  }
+
+  vec3 subjectBase = mix(litLiveColor, vec3(0.014, 0.014, 0.022), inkBorder);
+  vec3 plateColor = uHasPlate > 0.5
     ? texture2D(uPlateTex, vUv).rgb
-    : liveColor;
+    : liveColor * 0.2;
 
   if (uDomainProgress <= 0.001) {
-    vec3 baseFeed = mix(cleanBg, litLiveColor, 1.0 - clamp(uDissolve, 0.0, 1.0));
-    gl_FragColor = vec4(baseFeed, 1.0);
+    if (dissolve <= 0.001) {
+      gl_FragColor = vec4(litLiveColor, 1.0);
+      return;
+    }
+    vec3 roomBackdrop = uHasPlate > 0.5
+      ? mix(litLiveColor, plateColor, smoothstep(0.0, 0.35, dissolve))
+      : mix(litLiveColor, plateColor, dissolve);
+    float subjectAlpha = personAlpha * dissolveMask;
+    vec3 outColor = mix(roomBackdrop, subjectBase, subjectAlpha);
+    gl_FragColor = vec4(outColor, 1.0);
     return;
   }
 
@@ -142,17 +181,20 @@ void main() {
 
   vec3 domainBg = uDomainActive > 0.5
     ? texture2D(uDomainTex, vUv).rgb
-    : cleanBg;
+    : plateColor;
 
   vec3 rimTint = uDomainMode < 0.5
     ? vec3(0.2, 0.92, 1.55)
     : vec3(1.55, 0.34, 0.16);
 
-  vec3 subjectColor = litLiveColor + rimTint * edgeGrad * uRimIntensity * reveal;
-  float effectivePersonAlpha = personAlpha * (1.0 - clamp(uDissolve, 0.0, 1.0));
+  vec3 subjectColor = subjectBase + rimTint * edgeGrad * uRimIntensity * reveal * visibilityScale;
+  float effectivePersonAlpha = personAlpha * dissolveMask;
 
   vec3 domainComposite = mix(domainBg, subjectColor, effectivePersonAlpha);
-  vec3 finalColor = mix(litLiveColor, domainComposite, reveal);
+  vec3 nonDomainFeed = dissolve > 0.001
+    ? mix(plateColor, subjectBase, effectivePersonAlpha)
+    : litLiveColor;
+  vec3 finalColor = mix(nonDomainFeed, domainComposite, reveal);
 
   float ringBand = exp(-abs(dist + jitter - frontier) * 58.0);
   float ringActive = smoothstep(0.0, 0.06, uDomainProgress) * (1.0 - smoothstep(0.92, 1.0, uDomainProgress));

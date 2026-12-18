@@ -106,9 +106,11 @@ export function TelemetryStrip({ telemetry }: TelemetryStripProps) {
             RED
           </span>
         )}
-        {gesture.crowHidden && (
+        {telemetry.crowState !== 'VISIBLE' && (
           <span className="border border-[#F43F5E]/50 bg-[#F43F5E]/15 px-1.5 py-0.5 text-[10px] text-[#F43F5E]">
-            CROW HIDDEN
+            {telemetry.activeCrowCount > 0
+              ? `CROWS · ${telemetry.crowState} (${telemetry.activeCrowCount})`
+              : `CROWS · ${telemetry.crowState}`}
           </span>
         )}
         {(telemetry.hollowPurpleStage !== 'IDLE' || gesture.hollowPurpleFlash) && (
