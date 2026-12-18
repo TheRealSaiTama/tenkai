@@ -1,0 +1,150 @@
+import * as THREE from 'three'
+
+export const COMPOSITE_VERTEX = `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = vec4(position.xy, 0.0, 1.0);
+}
+`
+
+export const COMPOSITE_FRAGMENT = `
+precision highp float;
+
+uniform sampler2D uVideoTex;
+uniform vec4 uVideoUvTransform;
+uniform float uMirrored;
+uniform sampler2D uMaskTex;
+uniform float uHasMask;
+uniform sampler2D uPlateTex;
+uniform float uHasPlate;
+uniform sampler2D uDomainTex;
+uniform float uDomainActive;
+uniform float uDomainMode;
+uniform float uDomainProgress;
+uniform vec2 uOriginUv;
+uniform vec2 uResolution;
+uniform float uTime;
+uniform float uRimIntensity;
+uniform float uDissolve;
+
+varying vec2 vUv;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(127.1, 311.7));
+  p += dot(p, p + 34.23);
+  return fract(p.x * p.y);
+}
+
+float noise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}
+
+vec2 toVideoUv(vec2 screenUv) {
+  float mx = uMirrored > 0.5 ? 1.0 - screenUv.x : screenUv.x;
+  return vec2(
+    uVideoUvTransform.x + mx * uVideoUvTransform.z,
+    uVideoUvTransform.y + screenUv.y * uVideoUvTransform.w
+  );
+}
+
+void main() {
+  vec2 videoUv = toVideoUv(vUv);
+  vec3 liveColor = texture2D(uVideoTex, videoUv).rgb;
+
+  float personAlpha = 1.0;
+  float edgeGrad = 0.0;
+
+  if (uHasMask > 0.5) {
+    float mCenter = texture2D(uMaskTex, vUv).r;
+    personAlpha = smoothstep(0.32, 0.72, mCenter);
+
+    vec2 px = vec2(2.2, 2.2) / uResolution;
+    float mL = texture2D(uMaskTex, clamp(vUv - vec2(px.x, 0.0), 0.0, 1.0)).r;
+    float mR = texture2D(uMaskTex, clamp(vUv + vec2(px.x, 0.0), 0.0, 1.0)).r;
+    float mU = texture2D(uMaskTex, clamp(vUv + vec2(0.0, px.y), 0.0, 1.0)).r;
+    float mD = texture2D(uMaskTex, clamp(vUv - vec2(0.0, px.y), 0.0, 1.0)).r;
+
+    float gX = mR - mL;
+    float gY = mU - mD;
+    float rawGrad = sqrt(gX * gX + gY * gY);
+    edgeGrad = smoothstep(0.06, 0.48, rawGrad) * smoothstep(0.08, 0.55, mCenter);
+  }
+
+  vec3 cleanBg = uHasPlate > 0.5
+    ? texture2D(uPlateTex, vUv).rgb
+    : liveColor;
+
+  if (uDomainProgress <= 0.001) {
+    vec3 baseFeed = mix(cleanBg, liveColor, 1.0 - clamp(uDissolve, 0.0, 1.0));
+    gl_FragColor = vec4(baseFeed, 1.0);
+    return;
+  }
+
+  float aspect = uResolution.x / max(uResolution.y, 1.0);
+  vec2 delta = (vUv - uOriginUv) * vec2(aspect, 1.0);
+  float dist = length(delta);
+  float angle = atan(delta.y, delta.x);
+
+  float jitter = (noise(vec2(angle * 4.5, uTime * 9.0)) - 0.5) * 0.045;
+  float frontier = uDomainProgress * 1.92;
+  float reveal = 1.0 - smoothstep(frontier - 0.03, frontier + 0.03, dist + jitter);
+
+  vec3 domainBg = uDomainActive > 0.5
+    ? texture2D(uDomainTex, vUv).rgb
+    : cleanBg;
+
+  vec3 rimTint = uDomainMode < 0.5
+    ? vec3(0.2, 0.92, 1.55)
+    : vec3(1.55, 0.34, 0.16);
+
+  vec3 subjectColor = liveColor + rimTint * edgeGrad * uRimIntensity * reveal;
+  float effectivePersonAlpha = personAlpha * (1.0 - clamp(uDissolve, 0.0, 1.0));
+
+  vec3 domainComposite = mix(domainBg, subjectColor, effectivePersonAlpha);
+  vec3 finalColor = mix(liveColor, domainComposite, reveal);
+
+  float ringBand = exp(-abs(dist + jitter - frontier) * 58.0);
+  float ringActive = smoothstep(0.0, 0.06, uDomainProgress) * (1.0 - smoothstep(0.92, 1.0, uDomainProgress));
+  vec3 ringColor = uDomainMode < 0.5
+    ? vec3(0.32, 1.15, 1.85)
+    : vec3(1.75, 0.38, 0.18);
+  finalColor += ringColor * ringBand * ringActive * 1.35;
+
+  gl_FragColor = vec4(finalColor, 1.0);
+}
+`
+
+export function createCompositeMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uVideoTex: { value: null },
+      uVideoUvTransform: { value: new THREE.Vector4(0, 0, 1, 1) },
+      uMirrored: { value: 1 },
+      uMaskTex: { value: null },
+      uHasMask: { value: 0 },
+      uPlateTex: { value: null },
+      uHasPlate: { value: 0 },
+      uDomainTex: { value: null },
+      uDomainActive: { value: 0 },
+      uDomainMode: { value: 0 },
+      uDomainProgress: { value: 0 },
+      uOriginUv: { value: new THREE.Vector2(0.5, 0.5) },
+      uResolution: { value: new THREE.Vector2(1280, 720) },
+      uTime: { value: 0 },
+      uRimIntensity: { value: 1.0 },
+      uDissolve: { value: 0 },
+    },
+    vertexShader: COMPOSITE_VERTEX,
+    fragmentShader: COMPOSITE_FRAGMENT,
+    depthTest: false,
+    depthWrite: false,
+  })
+}

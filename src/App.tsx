@@ -8,6 +8,7 @@ import {
   Lock,
   PanelRight,
   RotateCcw,
+  Trash2,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { GestureRecorder } from './components/GestureRecorder'
@@ -44,7 +45,9 @@ const INITIAL_TELEMETRY: TelemetrySnapshot = {
   leftHandActive: false,
   rightHandActive: false,
   mirrored: true,
-  showDebugOverlay: true,
+  showDebugOverlay: false,
+  rimIntensity: 1.0,
+  bloomStrength: 0.45,
   gesture: {
     twoHandClass: 'neutral',
     twoHandConfidences: {
@@ -115,6 +118,7 @@ const OVERRIDE_BUTTONS: ReadonlyArray<{
 
 function StudioView() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const pipelineRef = useRef<TenkaiPipeline | null>(null)
   const [pipelineInstance, setPipelineInstance] = useState<TenkaiPipeline | null>(null)
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(INITIAL_TELEMETRY)
@@ -128,6 +132,7 @@ function StudioView() {
 
     const pipeline = new TenkaiPipeline({
       canvas,
+      overlayCanvas: overlayCanvasRef.current,
       stageMode: false,
       onTelemetry: setTelemetry,
     })
@@ -255,12 +260,18 @@ function StudioView() {
       <div className="flex flex-1 overflow-hidden">
         <main className="flex flex-1 flex-col items-center justify-center gap-3 overflow-y-auto p-4">
           <div className="relative w-full max-w-[1120px] border border-white/[0.08] bg-black">
-            <div className="aspect-video w-full">
+            <div className="relative aspect-video w-full">
               <canvas
                 ref={canvasRef}
                 width={OUTPUT_WIDTH}
                 height={OUTPUT_HEIGHT}
                 className="h-full w-full object-contain"
+              />
+              <canvas
+                ref={overlayCanvasRef}
+                width={OUTPUT_WIDTH}
+                height={OUTPUT_HEIGHT}
+                className="pointer-events-none absolute inset-0 h-full w-full object-contain"
               />
             </div>
 
@@ -323,7 +334,7 @@ function StudioView() {
               >
                 <span className="flex items-center gap-2">
                   <Eye className="h-3.5 w-3.5 text-[#22D3EE]" />
-                  Vision Overlay
+                  Landmark Overlay
                 </span>
                 <span
                   className={telemetry.showDebugOverlay ? 'text-[#22D3EE]' : 'text-white/40'}
@@ -383,7 +394,85 @@ function StudioView() {
               </button>
             </section>
 
-            <section className="flex flex-col gap-1.5">
+            <section className="flex flex-col gap-2 border-t border-white/[0.08] pt-3">
+              <div className="flex items-center justify-between">
+                <span className="font-mono-tech text-[10px] tracking-[0.2em] text-white/40">
+                  VFX & PLATE
+                </span>
+                <span
+                  className={`font-mono-tech border px-1.5 py-0.5 text-[9px] ${
+                    telemetry.hasBackgroundPlate
+                      ? 'border-[#22D3EE]/50 bg-[#22D3EE]/15 text-[#22D3EE]'
+                      : 'border-white/[0.08] text-white/35'
+                  }`}
+                >
+                  {telemetry.hasBackgroundPlate ? 'PLATE READY' : 'NO PLATE'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => pipelineRef.current?.startBackgroundCapture()}
+                  className="font-mono-tech flex items-center justify-center gap-1.5 border border-white/[0.08] bg-[#11141B] px-2 py-1.5 text-[11px] transition hover:border-[#22D3EE]/50"
+                >
+                  <Camera className="h-3.5 w-3.5 text-[#22D3EE]" />
+                  <span>Capture [B]</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!telemetry.hasBackgroundPlate}
+                  onClick={() => pipelineRef.current?.clearBackgroundPlate()}
+                  className="font-mono-tech flex items-center justify-center gap-1.5 border border-white/[0.08] bg-[#11141B] px-2 py-1.5 text-[11px] transition hover:border-[#F43F5E]/50 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <Trash2 className="h-3.5 w-3.5 text-[#F43F5E]" />
+                  <span>Clear Plate</span>
+                </button>
+              </div>
+
+              <label className="font-mono-tech flex flex-col gap-1 text-[10px] text-white/70">
+                <div className="flex justify-between">
+                  <span>Rim Light</span>
+                  <span className="text-[#22D3EE]">
+                    {telemetry.rimIntensity.toFixed(2)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={2.2}
+                  step={0.05}
+                  value={telemetry.rimIntensity}
+                  onChange={(e) =>
+                    pipelineRef.current?.setRimIntensity(Number(e.target.value))
+                  }
+                  className="accent-[#22D3EE]"
+                />
+              </label>
+
+              <label className="font-mono-tech flex flex-col gap-1 text-[10px] text-white/70">
+                <div className="flex justify-between">
+                  <span>Bloom Strength</span>
+                  <span className="text-[#A855F7]">
+                    {telemetry.bloomStrength.toFixed(2)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1.2}
+                  step={0.05}
+                  value={telemetry.bloomStrength}
+                  onChange={(e) =>
+                    pipelineRef.current?.setBloomStrength(Number(e.target.value))
+                  }
+                  className="accent-[#A855F7]"
+                />
+              </label>
+            </section>
+
+            <section className="flex flex-col gap-1.5 border-t border-white/[0.08] pt-3">
               <div className="font-mono-tech text-[10px] tracking-[0.2em] text-white/40">
                 OVERRIDES
               </div>
@@ -428,18 +517,6 @@ function StudioView() {
             <GestureRecorder telemetry={telemetry} pipeline={pipelineInstance} />
 
             <section className="mt-auto flex flex-col gap-1.5 border-t border-white/[0.08] pt-3">
-              <button
-                type="button"
-                onClick={() => pipelineRef.current?.startBackgroundCapture()}
-                className="font-mono-tech flex items-center justify-between border border-white/[0.08] bg-[#11141B] px-3 py-2 text-xs transition hover:border-[#22D3EE]/50"
-              >
-                <span className="flex items-center gap-2">
-                  <Camera className="h-3.5 w-3.5 text-[#22D3EE]" />
-                  Clean Plate
-                </span>
-                <span className="text-[10px] text-white/50">[B]</span>
-              </button>
-
               <button
                 type="button"
                 onClick={() => pipelineRef.current?.resetState()}

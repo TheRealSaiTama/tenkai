@@ -19,6 +19,7 @@ import {
   TWO_HAND_FEATURE_DIM,
 } from '../math/handFeatures'
 import { HandSmoother } from '../math/oneEuroFilter'
+import { TenkaiCompositor, type ActiveDomain } from '../vfx/compositor'
 import { MaskBuffer } from '../vision/maskBuffer'
 import { TRACKER_HEIGHT, TRACKER_WIDTH, VisionTracker } from '../vision/tracker'
 import { WebcamController } from '../vision/webcam'
@@ -72,16 +73,6 @@ const HAND_CONNECTIONS: ReadonlyArray<readonly [number, number]> = [
   [13, 17],
 ]
 
-const STATE_ACCENTS: Record<VfxState, string> = {
-  IDLE: '#22D3EE',
-  DOMAIN_VOID: '#A855F7',
-  DOMAIN_SHRINE: '#F59E0B',
-  LAPSE_BLUE: '#22D3EE',
-  REVERSAL_RED: '#F43F5E',
-  HOLLOW_PURPLE: '#A855F7',
-  CROW_VANISH: '#F43F5E',
-}
-
 function emptyTwoHandCounts(): Record<TwoHandClass, number> {
   return {
     neutral: 0,
@@ -122,13 +113,15 @@ function emptyPerHandConfidences(): Record<PerHandClass, number> {
 
 export interface PipelineOptions {
   canvas: HTMLCanvasElement
+  overlayCanvas?: HTMLCanvasElement | null
   stageMode: boolean
   onTelemetry: (snapshot: TelemetrySnapshot) => void
 }
 
 export class TenkaiPipeline {
-  private readonly outputCanvas: HTMLCanvasElement
-  private readonly outputCtx: CanvasRenderingContext2D
+  private readonly compositor: TenkaiCompositor
+  private readonly overlayCanvas: HTMLCanvasElement | null
+  private readonly overlayCtx: CanvasRenderingContext2D | null
   private readonly stageMode: boolean
   private readonly onTelemetry: (snapshot: TelemetrySnapshot) => void
 
@@ -143,10 +136,6 @@ export class TenkaiPipeline {
   private readonly singleRightFeatureBuf = new Float32Array(SINGLE_HAND_FEATURE_DIM)
   private readonly twoHandFeatureBuf = new Float32Array(TWO_HAND_FEATURE_DIM)
 
-  private readonly maskCanvas: HTMLCanvasElement
-  private readonly maskCtx: CanvasRenderingContext2D
-  private maskImageData: ImageData | null = null
-
   private readonly bgPlateCanvas: HTMLCanvasElement
   private readonly bgPlateCtx: CanvasRenderingContext2D
 
@@ -159,7 +148,10 @@ export class TenkaiPipeline {
   private lastTelemetryEmitMs = 0
 
   private vfxState: VfxState = 'IDLE'
-  private showDebugOverlay: boolean
+  private activeDomain: ActiveDomain = 'NONE'
+  private showDebugOverlay = false
+  private rimIntensity = 1.0
+  private bloomStrength = 0.45
   private errorBanner: string | null = null
   private modelsReady = false
   private activeDelegate: DelegateMode = 'GPU'
@@ -203,25 +195,22 @@ export class TenkaiPipeline {
   }
 
   constructor(options: PipelineOptions) {
-    this.outputCanvas = options.canvas
-    this.outputCanvas.width = OUTPUT_WIDTH
-    this.outputCanvas.height = OUTPUT_HEIGHT
-    const ctx = this.outputCanvas.getContext('2d', { alpha: false })
-    if (!ctx) {
-      throw new Error('Failed to create 1280x720 output 2D context.')
-    }
-    this.outputCtx = ctx
+    options.canvas.width = OUTPUT_WIDTH
+    options.canvas.height = OUTPUT_HEIGHT
+    this.compositor = new TenkaiCompositor(options.canvas, OUTPUT_WIDTH, OUTPUT_HEIGHT)
 
     this.stageMode = options.stageMode
-    this.showDebugOverlay = !options.stageMode
     this.onTelemetry = options.onTelemetry
 
-    this.maskCanvas = document.createElement('canvas')
-    const maskCtx = this.maskCanvas.getContext('2d')
-    if (!maskCtx) {
-      throw new Error('Failed to create mask buffer 2D context.')
+    if (!options.stageMode && options.overlayCanvas) {
+      this.overlayCanvas = options.overlayCanvas
+      this.overlayCanvas.width = OUTPUT_WIDTH
+      this.overlayCanvas.height = OUTPUT_HEIGHT
+      this.overlayCtx = this.overlayCanvas.getContext('2d')
+    } else {
+      this.overlayCanvas = null
+      this.overlayCtx = null
     }
-    this.maskCtx = maskCtx
 
     this.bgPlateCanvas = document.createElement('canvas')
     this.bgPlateCanvas.width = OUTPUT_WIDTH
@@ -289,15 +278,12 @@ export class TenkaiPipeline {
     const instFps = 1000 / dtMs
     this.fpsEma = this.fpsEma * 0.9 + instFps * 0.1
 
-    this.outputCtx.fillStyle = '#0B0D11'
-    this.outputCtx.fillRect(0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
-
     if (this.webcam.ready) {
-      this.webcam.drawToCanvas(this.outputCtx, OUTPUT_WIDTH, OUTPUT_HEIGHT)
-
       if (this.captureNextCleanFrame) {
-        this.bgPlateCtx.drawImage(this.outputCanvas, 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
-        this.hasBgPlate = true
+        if (this.webcam.drawToCanvas(this.bgPlateCtx, OUTPUT_WIDTH, OUTPUT_HEIGHT)) {
+          this.hasBgPlate = true
+          this.compositor.uploadCleanPlate(this.bgPlateCanvas)
+        }
         this.captureNextCleanFrame = false
         this.emitTelemetry(true)
       }
@@ -317,11 +303,27 @@ export class TenkaiPipeline {
       }
 
       this.evaluateGestures(nowMs)
+    }
 
-      if (!this.stageMode && this.showDebugOverlay) {
-        this.renderSegmentationTint()
-        this.renderHandOverlays()
-        this.renderGestureStateOverlay()
+    this.compositor.render({
+      nowMs,
+      dtMs,
+      video: this.webcam.video,
+      videoReady: this.webcam.ready,
+      mirrored: this.webcam.mirrored,
+      maskData: this.maskBuffer.data,
+      maskWidth: this.maskBuffer.width,
+      maskHeight: this.maskBuffer.height,
+      hasMask: this.maskBuffer.hasData,
+      activeDomain: this.activeDomain,
+      hands: this.smoothedHands,
+      dissolve: 0,
+    })
+
+    if (!this.stageMode && this.overlayCtx) {
+      this.overlayCtx.clearRect(0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
+      if (this.showDebugOverlay && this.webcam.ready) {
+        this.renderHandOverlays(this.overlayCtx)
       }
     }
 
@@ -465,6 +467,7 @@ export class TenkaiPipeline {
     })
 
     this.vfxState = fsmOut.vfxState
+    this.activeDomain = fsmOut.activeDomain
     this.leftEffect = fsmOut.leftEffect
     this.rightEffect = fsmOut.rightEffect
     this.comboState = fsmOut.comboState
@@ -540,62 +543,7 @@ export class TenkaiPipeline {
     this.perHandCounts = pCounts
   }
 
-  private renderSegmentationTint(): void {
-    if (!this.maskBuffer.hasData) {
-      return
-    }
-
-    const w = this.maskBuffer.width
-    const h = this.maskBuffer.height
-    if (w === 0 || h === 0) {
-      return
-    }
-
-    if (this.maskCanvas.width !== w || this.maskCanvas.height !== h || !this.maskImageData) {
-      this.maskCanvas.width = w
-      this.maskCanvas.height = h
-      this.maskImageData = this.maskCtx.createImageData(w, h)
-    }
-
-    const maskData = this.maskBuffer.data
-    const pixels = this.maskImageData.data
-    const size = w * h
-
-    for (let i = 0; i < size; i++) {
-      const c = maskData[i]
-      const offset = i * 4
-
-      if (c < 0.35) {
-        const bgStrength = (0.35 - c) / 0.35
-        pixels[offset] = 11
-        pixels[offset + 1] = 13
-        pixels[offset + 2] = 17
-        pixels[offset + 3] = Math.round(bgStrength * 68)
-      } else if (c < 0.82) {
-        const edgeBand = 1 - Math.abs(c - 0.58) / 0.24
-        const alpha = Math.max(0, edgeBand) * 95
-        pixels[offset] = 34
-        pixels[offset + 1] = 211
-        pixels[offset + 2] = 238
-        pixels[offset + 3] = Math.round(alpha)
-      } else {
-        pixels[offset] = 34
-        pixels[offset + 1] = 211
-        pixels[offset + 2] = 238
-        pixels[offset + 3] = 14
-      }
-    }
-
-    this.maskCtx.putImageData(this.maskImageData, 0, 0)
-    this.outputCtx.save()
-    this.outputCtx.imageSmoothingEnabled = true
-    this.outputCtx.imageSmoothingQuality = 'high'
-    this.outputCtx.drawImage(this.maskCanvas, 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
-    this.outputCtx.restore()
-  }
-
-  private renderHandOverlays(): void {
-    const ctx = this.outputCtx
+  private renderHandOverlays(ctx: CanvasRenderingContext2D): void {
     for (const hand of this.smoothedHands) {
       const accent = hand.slot === 'left' ? '#22D3EE' : '#F43F5E'
       const x = hand.bbox.minX * OUTPUT_WIDTH
@@ -605,14 +553,14 @@ export class TenkaiPipeline {
 
       ctx.save()
       ctx.strokeStyle = accent
-      ctx.globalAlpha = 0.55
+      ctx.globalAlpha = 0.65
       ctx.lineWidth = 1.25
       ctx.setLineDash([5, 4])
       ctx.strokeRect(x, y, w, h)
       ctx.setLineDash([])
 
       ctx.fillStyle = accent
-      ctx.globalAlpha = 0.92
+      ctx.globalAlpha = 0.95
       ctx.font = '600 11px Consolas, monospace'
       const slotEffect = hand.slot === 'left' ? this.leftEffect : this.rightEffect
       const slotLabel = `${hand.slot === 'left' ? 'L-SLOT' : 'R-SLOT'}${
@@ -620,7 +568,7 @@ export class TenkaiPipeline {
       }`
       ctx.fillText(slotLabel, x + 4, Math.max(14, y - 6))
 
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)'
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)'
       ctx.lineWidth = 1.5
       ctx.beginPath()
       for (const [startIdx, endIdx] of HAND_CONNECTIONS) {
@@ -642,34 +590,17 @@ export class TenkaiPipeline {
         ctx.fill()
       }
 
-      this.drawReticle(hand.palmCenter, accent, 9)
-      if (slotEffect !== 'NONE') {
-        const orbColor = slotEffect === 'BLUE' ? '#22D3EE' : '#F43F5E'
-        this.drawOrbPreview(hand.palmCenter, orbColor)
-      }
+      this.drawReticle(ctx, hand.palmCenter, accent, 9)
       ctx.restore()
     }
   }
 
-  private drawOrbPreview(point: Point3D, color: string): void {
-    const ctx = this.outputCtx
-    const cx = point.x * OUTPUT_WIDTH
-    const cy = point.y * OUTPUT_HEIGHT
-    ctx.save()
-    const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, 44)
-    grad.addColorStop(0, '#FFFFFF')
-    grad.addColorStop(0.28, color)
-    grad.addColorStop(1, 'rgba(0,0,0,0)')
-    ctx.fillStyle = grad
-    ctx.globalAlpha = 0.72
-    ctx.beginPath()
-    ctx.arc(cx, cy, 44, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.restore()
-  }
-
-  private drawReticle(point: Point3D, color: string, radius: number): void {
-    const ctx = this.outputCtx
+  private drawReticle(
+    ctx: CanvasRenderingContext2D,
+    point: Point3D,
+    color: string,
+    radius: number,
+  ): void {
     const cx = point.x * OUTPUT_WIDTH
     const cy = point.y * OUTPUT_HEIGHT
 
@@ -686,54 +617,6 @@ export class TenkaiPipeline {
     ctx.moveTo(cx, cy + radius - 3)
     ctx.lineTo(cx, cy + radius + 4)
     ctx.stroke()
-  }
-
-  private renderGestureStateOverlay(): void {
-    const ctx = this.outputCtx
-
-    if (this.crowHidden) {
-      ctx.save()
-      ctx.fillStyle = 'rgba(11, 13, 17, 0.45)'
-      ctx.fillRect(0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
-      ctx.fillStyle = '#F43F5E'
-      ctx.font = '600 12px Consolas, monospace'
-      ctx.fillText('CROW VANISH ACTIVE', 18, 28)
-      ctx.restore()
-    }
-
-    if (this.hollowPurpleFlash) {
-      ctx.save()
-      const leftHand = this.smoothedHands.find((h) => h.slot === 'left')
-      const rightHand = this.smoothedHands.find((h) => h.slot === 'right')
-      const cx =
-        leftHand && rightHand
-          ? (leftHand.palmCenter.x + rightHand.palmCenter.x) * 0.5 * OUTPUT_WIDTH
-          : OUTPUT_WIDTH * 0.5
-      const cy =
-        leftHand && rightHand
-          ? (leftHand.palmCenter.y + rightHand.palmCenter.y) * 0.5 * OUTPUT_HEIGHT
-          : OUTPUT_HEIGHT * 0.5
-      const grad = ctx.createRadialGradient(cx, cy, 8, cx, cy, 110)
-      grad.addColorStop(0, '#FFFFFF')
-      grad.addColorStop(0.3, '#A855F7')
-      grad.addColorStop(1, 'rgba(168, 85, 247, 0)')
-      ctx.fillStyle = grad
-      ctx.globalAlpha = 0.85
-      ctx.beginPath()
-      ctx.arc(cx, cy, 110, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.restore()
-    }
-
-    if (this.vfxState !== 'IDLE') {
-      const accent = STATE_ACCENTS[this.vfxState]
-      ctx.save()
-      ctx.strokeStyle = accent
-      ctx.globalAlpha = 0.5
-      ctx.lineWidth = 3
-      ctx.strokeRect(1.5, 1.5, OUTPUT_WIDTH - 3, OUTPUT_HEIGHT - 3)
-      ctx.restore()
-    }
   }
 
   setDomainOverride(domain: 'DOMAIN_VOID' | 'DOMAIN_SHRINE'): void {
@@ -764,6 +647,7 @@ export class TenkaiPipeline {
   resetState(): void {
     this.stateMachine.reset()
     this.vfxState = 'IDLE'
+    this.activeDomain = 'NONE'
     this.leftEffect = 'NONE'
     this.rightEffect = 'NONE'
     this.comboState = 'IDLE'
@@ -783,6 +667,29 @@ export class TenkaiPipeline {
 
   setShowDebugOverlay(visible: boolean): void {
     this.showDebugOverlay = visible
+    if (!visible && this.overlayCtx) {
+      this.overlayCtx.clearRect(0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
+    }
+    this.emitTelemetry(true)
+  }
+
+  setRimIntensity(value: number): void {
+    this.rimIntensity = Math.max(0, Math.min(2.5, value))
+    this.compositor.setRimIntensity(this.rimIntensity)
+    this.emitTelemetry(true)
+  }
+
+  setBloomStrength(value: number): void {
+    this.bloomStrength = Math.max(0, Math.min(1.5, value))
+    this.compositor.setBloomStrength(this.bloomStrength)
+    this.emitTelemetry(true)
+  }
+
+  clearBackgroundPlate(): void {
+    this.hasBgPlate = false
+    this.captureNextCleanFrame = false
+    this.bgPlateCtx.clearRect(0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
+    this.compositor.clearCleanPlate()
     this.emitTelemetry(true)
   }
 
@@ -999,6 +906,8 @@ export class TenkaiPipeline {
       rightHandActive: rightActive,
       mirrored: this.webcam.mirrored,
       showDebugOverlay: this.showDebugOverlay,
+      rimIntensity: this.rimIntensity,
+      bloomStrength: this.bloomStrength,
       gesture,
     })
   }
@@ -1013,5 +922,6 @@ export class TenkaiPipeline {
     }
     this.tracker.close()
     this.webcam.stop()
+    this.compositor.dispose()
   }
 }

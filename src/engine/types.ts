@@ -137,5 +137,7 @@ export interface TelemetrySnapshot {
   rightHandActive: boolean
   mirrored: boolean
   showDebugOverlay: boolean
+  rimIntensity: number
+  bloomStrength: number
   gesture: GestureTelemetry
 }
