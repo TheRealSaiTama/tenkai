@@ -8,13 +8,13 @@ import type {
 } from '../engine/types'
 
 export const DEFAULT_TUNER_CONFIG: GestureTunerConfig = {
-  holdMs: 280,
+  holdMs: 380,
   graceMs: 100,
-  cooldownMs: 1200,
-  minVoteRatio: 0.72,
-  maxMeanDistance: 0.45,
+  cooldownMs: 1800,
+  minVoteRatio: 0.82,
+  maxMeanDistance: 0.18,
   mergeRadius: 0.14,
-  sealStepWindowMs: 1800,
+  sealStepWindowMs: 3200,
   twoSealMode: false,
 }
 
@@ -41,9 +41,10 @@ export interface StateMachineOutput {
 }
 
 const ORB_RELEASE_GRACE_MS = 250
-const SEAL_CONFIRM_MS = 55
+const SEAL_CONFIRM_MS = 50
+const SEAL_CANDIDATE_GRACE_MS = 110
 const TRIGGERED_DISPLAY_MS = 900
-const HOLLOW_PURPLE_FLASH_MS = 2150
+const HOLLOW_PURPLE_FLASH_MS = 2900
 
 export class GestureStateMachine {
   private config: GestureTunerConfig = { ...DEFAULT_TUNER_CONFIG }
@@ -70,6 +71,7 @@ export class GestureStateMachine {
   private comboLastStepMs = 0
   private sealCandidate: 'seal_a' | 'seal_b' | 'seal_c' | null = null
   private sealCandidateStartMs = 0
+  private sealCandidateLastSeenMs = 0
   private crowHidden = false
   private crowComboTriggeredThisFrame = false
 
@@ -125,6 +127,7 @@ export class GestureStateMachine {
     this.comboLastStepMs = 0
     this.sealCandidate = null
     this.sealCandidateStartMs = 0
+    this.sealCandidateLastSeenMs = 0
     this.crowHidden = false
     this.crowComboTriggeredThisFrame = false
   }
@@ -283,9 +286,16 @@ export class GestureStateMachine {
         : null
 
     if (!rawSeal) {
-      this.sealCandidate = null
+      if (
+        this.sealCandidate !== null &&
+        nowMs - this.sealCandidateLastSeenMs > SEAL_CANDIDATE_GRACE_MS
+      ) {
+        this.sealCandidate = null
+      }
       return
     }
+
+    this.sealCandidateLastSeenMs = nowMs
 
     if (this.sealCandidate !== rawSeal) {
       this.sealCandidate = rawSeal
@@ -302,6 +312,7 @@ export class GestureStateMachine {
       (this.comboState === 'SEAL_B' && rawSeal === 'seal_b') ||
       (this.comboState === 'SEAL_C' && rawSeal === 'seal_c')
     ) {
+      this.comboLastStepMs = nowMs
       return
     }
 

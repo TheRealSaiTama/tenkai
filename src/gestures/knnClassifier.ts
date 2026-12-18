@@ -75,7 +75,7 @@ function blendedDistance(
   const cosineSim = denom > 1e-6 ? Math.max(-1, Math.min(1, dot / denom)) : 0
   const cosineDist = 1 - cosineSim
   const rmsL2 = Math.sqrt(sumSq / dim)
-  return 0.5 * cosineDist + 0.5 * rmsL2
+  return 0.2 * cosineDist + 0.8 * rmsL2
 }
 
 function createEmptyConfidences<TClass extends string>(
@@ -92,6 +92,9 @@ function createEmptyConfidences<TClass extends string>(
 export class DualKnnClassifier {
   private twoHandSamples: IndexedSample<TwoHandClass>[] = []
   private perHandSamples: IndexedSample<PerHandClass>[] = []
+  private hasTwoHandNeutral = false
+  private hasTwoHandMatchedNeutral = false
+  private hasPerHandNeutral = false
 
   setTwoHandSamples(samples: TwoHandSample[]): void {
     this.twoHandSamples = samples
@@ -105,6 +108,10 @@ export class DualKnnClassifier {
           handCount: s.handCount,
         }
       })
+    this.hasTwoHandNeutral = this.twoHandSamples.some((s) => s.label === 'neutral')
+    this.hasTwoHandMatchedNeutral = this.twoHandSamples.some(
+      (s) => s.label === 'neutral' && s.handCount === 2,
+    )
   }
 
   setPerHandSamples(samples: PerHandSample[]): void {
@@ -119,6 +126,7 @@ export class DualKnnClassifier {
           handCount: 1,
         }
       })
+    this.hasPerHandNeutral = this.perHandSamples.some((s) => s.label === 'neutral_hand')
   }
 
   predictTwoHand(
@@ -146,19 +154,30 @@ export class DualKnnClassifier {
         continue
       }
       let dist = blendedDistance(query, queryNorm, sample.vector, sample.norm)
-      if (sample.label === 'neutral' && sample.handCount !== handCount) {
-        dist += 0.45
+      if (
+        sample.label === 'neutral' &&
+        sample.handCount !== handCount &&
+        (handCount !== 2 || this.hasTwoHandMatchedNeutral)
+      ) {
+        dist += 0.14
       }
       const weight = 1 / (dist + WEIGHT_EPSILON)
       this.insertTopK(neighbors, { label: sample.label, distance: dist, weight }, K_NEIGHBORS)
     }
+
+    const effectiveMaxDist =
+      handCount === 2 && !this.hasTwoHandMatchedNeutral
+        ? Math.min(maxMeanDistance, 0.1)
+        : this.hasTwoHandNeutral
+          ? maxMeanDistance
+          : Math.min(maxMeanDistance, 0.12)
 
     return this.resolveNeighbors(
       neighbors,
       TWO_HAND_CLASSES,
       'neutral',
       minVoteRatio,
-      maxMeanDistance,
+      effectiveMaxDist,
     )
   }
 
@@ -187,12 +206,16 @@ export class DualKnnClassifier {
       this.insertTopK(neighbors, { label: sample.label, distance: dist, weight }, K_NEIGHBORS)
     }
 
+    const effectiveMaxDist = this.hasPerHandNeutral
+      ? maxMeanDistance
+      : Math.min(maxMeanDistance, 0.12)
+
     return this.resolveNeighbors(
       neighbors,
       PER_HAND_CLASSES,
       'neutral_hand',
       minVoteRatio,
-      maxMeanDistance,
+      effectiveMaxDist,
     )
   }
 
@@ -262,9 +285,16 @@ export class DualKnnClassifier {
     const meanDistance =
       bestWeight > 0 ? distWeightSumByClass[bestLabel] / bestWeight : Number.POSITIVE_INFINITY
 
+    const isSeal =
+      bestLabel === ('seal_a' as TClass) ||
+      bestLabel === ('seal_b' as TClass) ||
+      bestLabel === ('seal_c' as TClass)
+    const voteThreshold = isSeal ? Math.min(minVoteRatio, 0.72) : minVoteRatio
+    const distThreshold = isSeal ? Math.max(maxMeanDistance, 0.24) : maxMeanDistance
+
     const gatedLabel =
       bestLabel !== neutralLabel &&
-      (voteRatio < minVoteRatio || meanDistance > maxMeanDistance)
+      (voteRatio < voteThreshold || meanDistance > distThreshold)
         ? neutralLabel
         : bestLabel
 

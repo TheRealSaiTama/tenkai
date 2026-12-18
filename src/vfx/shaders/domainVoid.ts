@@ -36,71 +36,105 @@ float fbm(vec2 p) {
   float value = 0.0;
   float amp = 0.5;
   mat2 rot = mat2(0.8, -0.6, 0.6, 0.8);
-  for (int i = 0; i < 4; i++) {
+  for (int i = 0; i < 5; i++) {
     value += amp * noise(p);
-    p = rot * p * 2.05;
+    p = rot * p * 2.03;
     amp *= 0.5;
   }
   return value;
 }
 
-float starLayer(vec2 uv, float scale, float speed, float density) {
-  vec2 p = uv * scale + vec2(uTime * speed, -uTime * speed * 0.35);
+float warpStreaks(vec2 p, float angle, float r, float scale, float speed) {
+  float sector = floor(angle * scale);
+  float rnd = hash21(vec2(sector, scale));
+  if (rnd < 0.58) {
+    return 0.0;
+  }
+  float angleCenter = (sector + 0.5) / scale;
+  float angularDist = abs(angle - angleCenter) * scale;
+  float lineMask = smoothstep(0.24, 0.02, angularDist);
+  float radialPhase = fract(r * 1.45 - uTime * speed + rnd * 13.7);
+  float streak = smoothstep(0.0, 0.35, radialPhase) * smoothstep(0.95, 0.35, radialPhase);
+  float distFade = smoothstep(0.16, 0.32, r) * smoothstep(1.25, 0.4, r);
+  return lineMask * streak * distFade * (0.4 + 0.6 * rnd);
+}
+
+float starField(vec2 uv, float scale, float speed, float density) {
+  vec2 p = uv * scale + vec2(uTime * speed, -uTime * speed * 0.25);
   vec2 id = floor(p);
   vec2 gv = fract(p) - 0.5;
   float rnd = hash21(id);
   if (rnd < density) {
     return 0.0;
   }
-  vec2 offset = vec2(fract(rnd * 31.7) - 0.5, fract(rnd * 79.3) - 0.5) * 0.68;
-  float d = length(gv - offset);
-  float twinkle = 0.65 + 0.35 * sin(uTime * (2.0 + rnd * 4.0) + rnd * 6.2831);
-  float core = smoothstep(0.075, 0.0, d) * twinkle;
-  return core;
+  vec2 off = vec2(fract(rnd * 37.3) - 0.5, fract(rnd * 91.7) - 0.5) * 0.65;
+  float d = length(gv - off);
+  float twinkle = 0.55 + 0.45 * sin(uTime * (2.5 + rnd * 4.5) + rnd * 6.2831);
+  return (smoothstep(0.08, 0.0, d) + exp(-d * 22.0) * 0.45) * twinkle;
 }
 
 void main() {
   float aspect = uResolution.x / max(uResolution.y, 1.0);
-  vec2 centered = (vUv - 0.5) * vec2(aspect, 1.0);
-  vec2 parallax = vec2(sin(uTime * 0.14), cos(uTime * 0.11)) * 0.03;
-  vec2 p = centered + parallax;
+  vec2 baseP = (vUv - 0.5) * vec2(aspect, 1.0);
+  vec2 center = vec2(sin(uTime * 0.18) * 0.02, 0.04 + cos(uTime * 0.14) * 0.015);
+  vec2 p = baseP - center;
 
   float r = length(p);
   float angle = atan(p.y, p.x);
 
-  float swirl = angle + 2.4 / (r + 0.32) - uTime * 0.24;
-  vec2 swirlCoord = vec2(cos(swirl), sin(swirl)) * r * 3.4;
-  float nebula = fbm(swirlCoord + vec2(uTime * 0.06, -uTime * 0.04));
+  float lensWarp = 0.11 / (r + 0.16);
+  float swirl = angle + lensWarp - uTime * 0.28;
+  vec2 nebulaCoord = vec2(cos(swirl), sin(swirl)) * (r * 2.8 + 0.25);
 
-  vec3 deepSpace = vec3(0.008, 0.011, 0.032);
-  vec3 indigoNebula = vec3(0.06, 0.08, 0.28);
-  vec3 cyanArcColor = vec3(0.14, 0.88, 1.35);
-  vec3 violetColor = vec3(0.55, 0.24, 1.15);
+  float nebA = fbm(nebulaCoord + vec2(uTime * 0.05, -uTime * 0.04));
+  float nebB = fbm(nebulaCoord * 1.9 - vec2(uTime * 0.08, uTime * 0.06) + nebA * 1.4);
 
-  vec3 col = mix(deepSpace, indigoNebula, smoothstep(0.2, 0.85, nebula) * 0.72);
+  vec3 abyss = vec3(0.004, 0.006, 0.018);
+  vec3 deepIndigo = vec3(0.035, 0.055, 0.22);
+  vec3 violetNebula = vec3(0.28, 0.11, 0.68);
+  vec3 electricCyan = vec3(0.18, 0.92, 1.55);
+  vec3 whiteCore = vec3(1.55, 2.05, 2.6);
 
-  float causticWave = sin(swirl * 3.0 + fbm(p * 4.5 + uTime * 0.15) * 5.2);
-  float causticArc = smoothstep(0.86, 0.99, causticWave) * smoothstep(1.15, 0.14, r);
-  col += cyanArcColor * causticArc * 0.48;
+  vec3 col = mix(abyss, deepIndigo, smoothstep(0.22, 0.82, nebA));
+  col = mix(col, violetNebula * 0.55, smoothstep(0.45, 0.88, nebB) * smoothstep(1.15, 0.2, r));
 
-  float ring1 = exp(-abs(r - 0.32 - 0.012 * sin(angle * 4.0 + uTime)) * 28.0);
-  float ring2 = exp(-abs(r - 0.54 + 0.018 * cos(angle * 3.0 - uTime * 0.7)) * 22.0);
-  col += cyanArcColor * ring1 * 0.75;
-  col += violetColor * ring2 * 0.45;
+  vec2 diskRot = mat2(0.95, -0.31, 0.31, 0.95) * p;
+  vec2 diskPlane = vec2(diskRot.x, diskRot.y * 3.1);
+  float diskR = length(diskPlane);
+  float diskAngle = atan(diskPlane.y, diskPlane.x);
+  float diskNoise = fbm(vec2(diskR * 6.5 - uTime * 0.4, diskAngle * 2.5 + uTime * 0.9));
+  float accretionBand = exp(-abs(diskR - 0.36) * 14.0) * (0.45 + 0.9 * diskNoise);
+  float innerDisk = exp(-abs(diskR - 0.26) * 24.0) * (0.5 + 0.8 * diskNoise);
 
-  float eventHorizon = smoothstep(0.19, 0.08, r);
-  col = mix(col, vec3(0.002, 0.003, 0.008), eventHorizon);
+  col += electricCyan * accretionBand * 0.95;
+  col += whiteCore * innerDisk * 0.72;
 
-  float horizonRim = exp(-abs(r - 0.185) * 42.0);
-  col += vec3(0.32, 0.95, 1.45) * horizonRim * 1.15;
+  float causticWave = sin(swirl * 4.0 + nebB * 6.5);
+  float causticArc = smoothstep(0.84, 0.99, causticWave) * smoothstep(1.1, 0.2, r);
+  col += electricCyan * causticArc * 0.45;
 
-  float s1 = starLayer(p, 16.0, 0.03, 0.84);
-  float s2 = starLayer(p + 13.7, 28.0, 0.06, 0.88);
-  float s3 = starLayer(p + 41.2, 44.0, 0.09, 0.92);
+  float w1 = warpStreaks(p, angle, r, 14.0, 0.68);
+  float w2 = warpStreaks(p, angle + 0.15, r, 24.0, 0.92);
+  col += electricCyan * w1 * 1.1;
+  col += vec3(0.72, 0.58, 1.45) * w2 * 0.85;
 
-  col += vec3(0.75, 0.92, 1.25) * s1 * 0.85;
-  col += vec3(0.45, 0.78, 1.2) * s2 * 0.65;
-  col += vec3(0.78, 0.55, 1.15) * s3 * 0.5;
+  float s1 = starField(baseP, 14.0, 0.025, 0.83);
+  float s2 = starField(baseP + 19.4, 26.0, 0.055, 0.88);
+  float s3 = starField(baseP + 47.1, 42.0, 0.085, 0.91);
+  col += vec3(0.75, 0.95, 1.35) * s1 * 0.85;
+  col += vec3(0.38, 0.75, 1.25) * s2 * 0.65;
+  col += vec3(0.82, 0.52, 1.25) * s3 * 0.55;
+
+  float horizonRadius = 0.165;
+  float blackHole = smoothstep(horizonRadius + 0.02, horizonRadius - 0.03, r);
+  col = mix(col, vec3(0.001, 0.002, 0.006), blackHole);
+
+  float photonRing = exp(-abs(r - horizonRadius) * 48.0);
+  float photonFlare = 0.75 + 0.25 * sin(angle * 3.0 - uTime * 2.6 + nebA * 4.0);
+  col += whiteCore * photonRing * photonFlare * 1.15;
+
+  float outerCorona = exp(-abs(r - (horizonRadius + 0.05)) * 16.0) * 0.55;
+  col += electricCyan * outerCorona;
 
   gl_FragColor = vec4(max(col, 0.0), 1.0);
 }

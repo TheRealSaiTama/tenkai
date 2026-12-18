@@ -29,7 +29,13 @@ export type HandEffect = 'NONE' | 'BLUE' | 'RED'
 
 export type OrbAnchor = 'palm' | 'index'
 
-export type HollowPurpleStage = 'IDLE' | 'CONVERGING' | 'SNAP' | 'BLAST' | 'DISSIPATE'
+export type HollowPurpleStage =
+  | 'IDLE'
+  | 'CONVERGING'
+  | 'SNAP'
+  | 'CARRYING'
+  | 'BLAST'
+  | 'DISSIPATE'
 
 export type CrowTransitionState = 'VISIBLE' | 'DISAPPEARING' | 'HIDDEN' | 'RESPAWNING'
 
@@ -106,7 +112,9 @@ export interface RecordingStatus {
 }
 
 export interface GestureTelemetry {
+  autoTriggerEnabled: boolean
   twoHandClass: TwoHandClass
+  twoHandDistance: number
   twoHandConfidences: Record<TwoHandClass, number>
   leftHandClass: PerHandClass
   rightHandClass: PerHandClass

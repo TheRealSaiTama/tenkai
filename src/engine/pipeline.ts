@@ -260,6 +260,8 @@ export class TenkaiPipeline {
   private perHandCounts: Record<PerHandClass, number> = emptyPerHandCounts()
 
   private twoHandClass: TwoHandClass = 'neutral'
+  private twoHandDistance = 0
+  private autoTriggerEnabled = true
   private twoHandConfidences: Record<TwoHandClass, number> = emptyTwoHandConfidences()
   private leftHandClass: PerHandClass = 'neutral_hand'
   private rightHandClass: PerHandClass = 'neutral_hand'
@@ -433,6 +435,8 @@ export class TenkaiPipeline {
       if (hpState.stage === 'CONVERGING') {
         this.sfx.playHollowPurpleConverge()
       } else if (hpState.stage === 'SNAP') {
+        this.sfx.playHollowPurpleSnap()
+      } else if (hpState.stage === 'BLAST') {
         this.sfx.playHollowPurpleBlast()
       }
       this.prevAudioHpStage = hpState.stage
@@ -608,17 +612,19 @@ export class TenkaiPipeline {
     )
 
     this.twoHandClass = twoPred.label
+    this.twoHandDistance = Number.isFinite(twoPred.meanDistance) ? twoPred.meanDistance : 0
     this.twoHandConfidences = twoPred.confidences
     this.leftHandClass = leftPred.label
     this.rightHandClass = rightPred.label
     this.leftHandConfidences = leftPred.confidences
     this.rightHandConfidences = rightPred.confidences
 
+    const allowAuto = this.autoTriggerEnabled && !this.recording.active
     const fsmOut = this.stateMachine.update({
       nowMs,
-      twoHandClass: twoPred.label,
-      leftHandClass: leftPred.label,
-      rightHandClass: rightPred.label,
+      twoHandClass: allowAuto ? twoPred.label : 'neutral',
+      leftHandClass: allowAuto ? leftPred.label : 'neutral_hand',
+      rightHandClass: allowAuto ? rightPred.label : 'neutral_hand',
       leftVisible: leftHand !== null,
       rightVisible: rightHand !== null,
       palmDistance: this.palmDistance,
@@ -802,7 +808,8 @@ export class TenkaiPipeline {
     const nowMs = performance.now()
     if (this.compositor.triggerHollowPurple(nowMs, this.smoothedHands)) {
       this.stateMachine.triggerHollowPurpleBurst(nowMs)
-      this.hollowPurpleStage = 'CONVERGING'
+      this.hollowPurpleStage =
+        this.hollowPurpleStage === 'CARRYING' ? 'BLAST' : 'CONVERGING'
       this.hollowPurpleProgress = 0
       this.hollowPurpleFlash = true
       this.emitTelemetry(true)
@@ -1000,6 +1007,11 @@ export class TenkaiPipeline {
     this.emitTelemetry(true)
   }
 
+  setAutoTriggerEnabled(enabled: boolean): void {
+    this.autoTriggerEnabled = enabled
+    this.emitTelemetry(true)
+  }
+
   startBurstRecording(
     bank: GestureBankKind,
     label: GestureClass,
@@ -1164,7 +1176,9 @@ export class TenkaiPipeline {
     }
 
     const gesture: GestureTelemetry = {
+      autoTriggerEnabled: this.autoTriggerEnabled,
       twoHandClass: this.twoHandClass,
+      twoHandDistance: Number(this.twoHandDistance.toFixed(3)),
       twoHandConfidences: twoHandConfCopy,
       leftHandClass: this.leftHandClass,
       rightHandClass: this.rightHandClass,

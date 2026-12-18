@@ -73,7 +73,9 @@ const INITIAL_TELEMETRY: TelemetrySnapshot = {
     overrideCount: 0,
   },
   gesture: {
+    autoTriggerEnabled: true,
     twoHandClass: 'neutral',
+    twoHandDistance: 0,
     twoHandConfidences: {
       neutral: 1,
       domain_void: 0,

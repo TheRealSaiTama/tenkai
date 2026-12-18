@@ -145,9 +145,11 @@ export function TelemetryStrip({ telemetry }: TelemetryStripProps) {
         )}
         {(telemetry.hollowPurpleStage !== 'IDLE' || gesture.hollowPurpleFlash) && (
           <span className="border border-[#A855F7]/70 bg-[#A855F7]/25 px-1.5 py-0.5 text-[10px] text-[#A855F7]">
-            {telemetry.hollowPurpleStage !== 'IDLE'
-              ? `PURPLE · ${telemetry.hollowPurpleStage}`
-              : 'PURPLE MERGE'}
+            {telemetry.hollowPurpleStage === 'CARRYING'
+              ? 'PURPLE · CARRY [FLICK / 5]'
+              : telemetry.hollowPurpleStage !== 'IDLE'
+                ? `PURPLE · ${telemetry.hollowPurpleStage}`
+                : 'PURPLE MERGE'}
           </span>
         )}
         {telemetry.hasBackgroundPlate && (

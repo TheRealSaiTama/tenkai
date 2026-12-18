@@ -20,6 +20,7 @@ uniform sampler2D uPlateTex;
 uniform float uHasPlate;
 uniform sampler2D uDomainTex;
 uniform float uDomainActive;
+uniform float uDomainIsVideo;
 uniform float uDomainMode;
 uniform float uDomainProgress;
 uniform vec2 uOriginUv;
@@ -67,6 +68,12 @@ float fbm(vec2 p) {
   return value;
 }
 
+vec3 srgbToLinear(vec3 c) {
+  vec3 low = c * 0.0773993808;
+  vec3 high = pow(c * 0.9478672986 + vec3(0.0521327014), vec3(2.4));
+  return mix(high, low, vec3(lessThanEqual(c, vec3(0.04045))));
+}
+
 vec2 toVideoUv(vec2 screenUv) {
   float mx = uMirrored > 0.5 ? 1.0 - screenUv.x : screenUv.x;
   return vec2(
@@ -81,27 +88,27 @@ vec3 computeOrbLightCast(float aspect, float personAlpha, float edgeGrad) {
   }
 
   float silhouetteWeight = uHasMask > 0.5
-    ? personAlpha * (0.58 + 0.72 * edgeGrad)
-    : 0.45;
+    ? personAlpha * (0.18 + 0.82 * edgeGrad)
+    : 0.25;
 
   vec3 totalLight = vec3(0.0);
 
   if (uBlueOrbStrength > 0.001) {
     float dBlue = length((vUv - uBlueOrbUv) * vec2(aspect, 1.0));
-    float falloffBlue = exp(-dBlue * 3.35) * uBlueOrbStrength;
-    totalLight += vec3(0.12, 0.78, 1.45) * falloffBlue;
+    float falloffBlue = exp(-dBlue * 5.4) * smoothstep(0.45, 0.08, dBlue) * uBlueOrbStrength;
+    totalLight += vec3(0.08, 0.42, 0.78) * falloffBlue;
   }
 
   if (uRedOrbStrength > 0.001) {
     float dRed = length((vUv - uRedOrbUv) * vec2(aspect, 1.0));
-    float falloffRed = exp(-dRed * 3.35) * uRedOrbStrength;
-    totalLight += vec3(1.45, 0.16, 0.22) * falloffRed;
+    float falloffRed = exp(-dRed * 5.4) * smoothstep(0.45, 0.08, dRed) * uRedOrbStrength;
+    totalLight += vec3(0.78, 0.1, 0.14) * falloffRed;
   }
 
   if (uPurpleOrbStrength > 0.001) {
     float dPurple = length((vUv - uPurpleOrbUv) * vec2(aspect, 1.0));
-    float falloffPurple = (0.28 + 0.82 * exp(-dPurple * 1.95)) * uPurpleOrbStrength;
-    totalLight += vec3(0.88, 0.26, 1.55) * falloffPurple;
+    float falloffPurple = (0.12 + 0.55 * exp(-dPurple * 2.5)) * uPurpleOrbStrength;
+    totalLight += vec3(0.55, 0.16, 0.95) * falloffPurple;
   }
 
   return totalLight * silhouetteWeight * uCheekLightIntensity;
@@ -109,25 +116,26 @@ vec3 computeOrbLightCast(float aspect, float personAlpha, float edgeGrad) {
 
 void main() {
   vec2 videoUv = toVideoUv(vUv);
-  vec3 liveColor = texture2D(uVideoTex, videoUv).rgb;
+  vec3 liveColor = srgbToLinear(texture2D(uVideoTex, videoUv).rgb);
 
   float personAlpha = 1.0;
   float edgeGrad = 0.0;
 
   if (uHasMask > 0.5) {
     float mCenter = texture2D(uMaskTex, vUv).r;
-    personAlpha = smoothstep(0.32, 0.72, mCenter);
-
-    vec2 px = vec2(2.2, 2.2) / uResolution;
+    vec2 px = vec2(2.0, 2.0) / uResolution;
     float mL = texture2D(uMaskTex, clamp(vUv - vec2(px.x, 0.0), 0.0, 1.0)).r;
     float mR = texture2D(uMaskTex, clamp(vUv + vec2(px.x, 0.0), 0.0, 1.0)).r;
     float mU = texture2D(uMaskTex, clamp(vUv + vec2(0.0, px.y), 0.0, 1.0)).r;
     float mD = texture2D(uMaskTex, clamp(vUv - vec2(0.0, px.y), 0.0, 1.0)).r;
 
+    float mSmooth = mCenter * 0.5 + (mL + mR + mU + mD) * 0.125;
+    personAlpha = smoothstep(0.36, 0.72, mSmooth);
+
     float gX = mR - mL;
     float gY = mU - mD;
     float rawGrad = sqrt(gX * gX + gY * gY);
-    edgeGrad = smoothstep(0.06, 0.48, rawGrad) * smoothstep(0.08, 0.55, mCenter);
+    edgeGrad = smoothstep(0.05, 0.44, rawGrad) * smoothstep(0.12, 0.58, mSmooth);
   }
 
   float dissolve = clamp(uDissolve, 0.0, 1.0);
@@ -135,7 +143,7 @@ void main() {
   float aspect = uResolution.x / max(uResolution.y, 1.0);
 
   vec3 orbLight = computeOrbLightCast(aspect, personAlpha, edgeGrad) * visibilityScale;
-  vec3 litLiveColor = liveColor + orbLight * (1.0 - liveColor * 0.35);
+  vec3 litLiveColor = liveColor + orbLight * (1.0 - liveColor * 0.72);
 
   float dissolveMask = 1.0;
   float inkBorder = 0.0;
@@ -180,14 +188,20 @@ void main() {
   float reveal = 1.0 - smoothstep(frontier - 0.03, frontier + 0.03, dist + jitter);
 
   vec3 domainBg = uDomainActive > 0.5
-    ? texture2D(uDomainTex, vUv).rgb
+    ? (uDomainIsVideo > 0.5
+        ? srgbToLinear(texture2D(uDomainTex, vUv).rgb)
+        : texture2D(uDomainTex, vUv).rgb)
     : plateColor;
 
   vec3 rimTint = uDomainMode < 0.5
-    ? vec3(0.2, 0.92, 1.55)
-    : vec3(1.55, 0.34, 0.16);
+    ? vec3(0.24, 0.98, 1.65)
+    : vec3(1.65, 0.36, 0.16);
 
-  vec3 subjectColor = subjectBase + rimTint * edgeGrad * uRimIntensity * reveal * visibilityScale;
+  vec3 envGrade = uDomainMode < 0.5
+    ? subjectBase * vec3(0.76, 0.88, 1.16)
+    : subjectBase * vec3(1.12, 0.76, 0.72);
+  vec3 gradedSubject = mix(subjectBase, envGrade, 0.35 * reveal * visibilityScale);
+  vec3 subjectColor = gradedSubject + rimTint * edgeGrad * uRimIntensity * reveal * visibilityScale * 1.45;
   float effectivePersonAlpha = personAlpha * dissolveMask;
 
   vec3 domainComposite = mix(domainBg, subjectColor, effectivePersonAlpha);
@@ -195,6 +209,18 @@ void main() {
     ? mix(plateColor, subjectBase, effectivePersonAlpha)
     : litLiveColor;
   vec3 finalColor = mix(nonDomainFeed, domainComposite, reveal);
+
+  vec2 fgMoteCoord = vUv * vec2(aspect, 1.0) * 9.0 + vec2(uTime * 0.18, -uTime * 0.36);
+  vec2 fgId = floor(fgMoteCoord);
+  vec2 fgGv = fract(fgMoteCoord) - 0.5;
+  float fgRnd = hash21(fgId);
+  if (fgRnd > 0.91 && uDomainActive > 0.5) {
+    vec2 fgOff = vec2(fract(fgRnd * 23.1) - 0.5, fract(fgRnd * 61.7) - 0.5) * 0.55;
+    float fgDist = length(fgGv - fgOff);
+    float fgSpark = smoothstep(0.11, 0.0, fgDist) * (0.5 + 0.5 * sin(uTime * 4.0 + fgRnd * 6.28));
+    vec3 moteColor = uDomainMode < 0.5 ? vec3(0.35, 1.15, 1.85) : vec3(1.65, 0.45, 0.14);
+    finalColor += moteColor * fgSpark * reveal * 0.45 * visibilityScale;
+  }
 
   float ringBand = exp(-abs(dist + jitter - frontier) * 58.0);
   float ringActive = smoothstep(0.0, 0.06, uDomainProgress) * (1.0 - smoothstep(0.92, 1.0, uDomainProgress));
@@ -219,6 +245,7 @@ export function createCompositeMaterial(): THREE.ShaderMaterial {
       uHasPlate: { value: 0 },
       uDomainTex: { value: null },
       uDomainActive: { value: 0 },
+      uDomainIsVideo: { value: 0 },
       uDomainMode: { value: 0 },
       uDomainProgress: { value: 0 },
       uOriginUv: { value: new THREE.Vector2(0.5, 0.5) },

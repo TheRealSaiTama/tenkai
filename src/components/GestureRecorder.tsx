@@ -102,8 +102,39 @@ export function GestureRecorder({ telemetry, pipeline }: GestureRecorderProps) {
     ? COMBO_PILLS.filter((step) => step !== 'SEAL_C')
     : COMBO_PILLS
 
+  const hasNonNeutralTwoHand =
+    gesture.twoHandCounts.domain_void +
+      gesture.twoHandCounts.domain_shrine +
+      gesture.twoHandCounts.seal_a +
+      gesture.twoHandCounts.seal_b +
+      gesture.twoHandCounts.seal_c >
+    0
+  const needsNeutral = hasNonNeutralTwoHand && gesture.twoHandCounts.neutral < 30
+
   return (
     <div className="flex flex-col gap-3 border-t border-white/[0.08] pt-3">
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => pipeline?.setAutoTriggerEnabled(!gesture.autoTriggerEnabled)}
+          className={`font-mono-tech flex-1 border px-2.5 py-1.5 text-left text-[11px] transition ${
+            gesture.autoTriggerEnabled
+              ? 'border-[#22D3EE]/60 bg-[#22D3EE]/12 text-[#22D3EE]'
+              : 'border-[#F59E0B]/50 bg-[#F59E0B]/12 text-[#F59E0B]'
+          }`}
+        >
+          AUTO GESTURES: {gesture.autoTriggerEnabled ? 'ON' : 'PAUSED'}
+        </button>
+        <span className="font-mono-tech border border-white/[0.08] bg-[#11141B] px-2 py-1.5 text-[10px] text-white/70">
+          D:{gesture.twoHandDistance.toFixed(2)}
+        </span>
+      </div>
+
+      {needsNeutral && (
+        <div className="font-mono-tech border border-[#F59E0B]/50 bg-[#F59E0B]/10 px-2.5 py-1.5 text-[10px] text-[#F59E0B]">
+          RECORD 30+ &quot;neutral&quot; SAMPLES TO PREVENT FALSE TRIGGERS
+        </div>
+      )}
       <div className="flex items-center justify-between">
         <span className="font-mono-tech text-[10px] tracking-[0.2em] text-white/40">
           GESTURE TRAINER
@@ -432,9 +463,9 @@ export function GestureRecorder({ telemetry, pipeline }: GestureRecorderProps) {
           </div>
           <input
             type="range"
-            min={0.15}
-            max={1.2}
-            step={0.05}
+            min={0.08}
+            max={0.8}
+            step={0.02}
             value={gesture.config.maxMeanDistance}
             onChange={(e) => updateConfig({ maxMeanDistance: Number(e.target.value) })}
             className="accent-[#22D3EE]"
@@ -453,6 +484,22 @@ export function GestureRecorder({ telemetry, pipeline }: GestureRecorderProps) {
             step={0.01}
             value={gesture.config.mergeRadius}
             onChange={(e) => updateConfig({ mergeRadius: Number(e.target.value) })}
+            className="accent-[#A855F7]"
+          />
+        </label>
+
+        <label className="font-mono-tech flex flex-col gap-1 text-[10px] text-white/70">
+          <div className="flex justify-between">
+            <span>sealWindowMs</span>
+            <span className="text-[#A855F7]">{gesture.config.sealStepWindowMs}ms</span>
+          </div>
+          <input
+            type="range"
+            min={1200}
+            max={5000}
+            step={200}
+            value={gesture.config.sealStepWindowMs}
+            onChange={(e) => updateConfig({ sealStepWindowMs: Number(e.target.value) })}
             className="accent-[#A855F7]"
           />
         </label>

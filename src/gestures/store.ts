@@ -13,7 +13,7 @@ const DB_NAME = 'tenkai-gestures'
 const DB_VERSION = 1
 const STORE_NAME = 'gesture_data'
 const BANK_KEY = 'banks'
-const CONFIG_KEY = 'config'
+const CONFIG_KEY = 'config_v4'
 
 export interface GestureBankPayload {
   version: 2

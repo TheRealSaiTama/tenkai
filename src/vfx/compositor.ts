@@ -206,7 +206,7 @@ export class TenkaiCompositor {
       new THREE.Vector2(width, height),
       this.bloomStrength,
       0.42,
-      0.88,
+      1.02,
     )
     this.composer.addPass(this.bloomPass)
 
@@ -333,6 +333,7 @@ export class TenkaiCompositor {
       rightHand !== null,
       this.leftOrbUv,
       this.rightOrbUv,
+      hands,
     )
   }
 
@@ -481,6 +482,7 @@ export class TenkaiCompositor {
       if (videoOverride && videoOverride.ready) {
         videoOverride.texture.needsUpdate = true
         this.compositeMaterial.uniforms.uDomainTex.value = videoOverride.texture
+        this.compositeMaterial.uniforms.uDomainIsVideo.value = 1
       } else {
         const shaderMat =
           this.displayDomain === 'DOMAIN_VOID'
@@ -496,6 +498,7 @@ export class TenkaiCompositor {
         this.renderer.setRenderTarget(prevTarget)
 
         this.compositeMaterial.uniforms.uDomainTex.value = this.domainRenderTarget.texture
+        this.compositeMaterial.uniforms.uDomainIsVideo.value = 0
       }
       this.compositeMaterial.uniforms.uDomainActive.value = 1
       this.compositeMaterial.uniforms.uDomainMode.value =
@@ -522,10 +525,13 @@ export class TenkaiCompositor {
     const aspect = this.width / Math.max(this.height, 1)
     const hpEffects = this.hollowPurple.update({
       nowMs: input.nowMs,
+      dtMs: input.dtMs,
       aspect,
       orbScale: this.orbScale,
+      orbAnchor: this.orbAnchor,
       width: this.width,
       height: this.height,
+      hands: input.hands,
       hasLeftHand: leftHand !== null,
       hasRightHand: rightHand !== null,
       leftUv: this.leftOrbUv,
@@ -625,7 +631,7 @@ export class TenkaiCompositor {
     this.rightOrbScaleLerp += ((rightActive ? 1 : 0.35) - this.rightOrbScaleLerp) * rate
 
     if (this.leftOrbOpacity > 0.01 && !suppress) {
-      const r = 0.17 * this.orbScale * this.leftOrbScaleLerp
+      const r = 0.125 * this.orbScale * this.leftOrbScaleLerp
       this.leftOrbMesh.position.set(this.leftOrbUv.x * 2 - 1, this.leftOrbUv.y * 2 - 1, 0)
       this.leftOrbMesh.scale.set(r * invAspect, r, 1)
       this.leftOrbMesh.visible = true
@@ -637,7 +643,7 @@ export class TenkaiCompositor {
     }
 
     if (this.rightOrbOpacity > 0.01 && !suppress) {
-      const r = 0.17 * this.orbScale * this.rightOrbScaleLerp
+      const r = 0.125 * this.orbScale * this.rightOrbScaleLerp
       this.rightOrbMesh.position.set(this.rightOrbUv.x * 2 - 1, this.rightOrbUv.y * 2 - 1, 0)
       this.rightOrbMesh.scale.set(r * invAspect, r, 1)
       this.rightOrbMesh.visible = true
