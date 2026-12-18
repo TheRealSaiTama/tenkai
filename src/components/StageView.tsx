@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { OUTPUT_HEIGHT, OUTPUT_WIDTH, TenkaiPipeline } from '../engine/pipeline'
 import type { TelemetrySnapshot } from '../engine/types'
 
@@ -7,6 +7,7 @@ const NOOP_TELEMETRY = (_snapshot: TelemetrySnapshot): void => {}
 export function StageView() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const pipelineRef = useRef<TenkaiPipeline | null>(null)
+  const [cursorHidden, setCursorHidden] = useState(false)
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -22,6 +23,20 @@ export function StageView() {
     pipelineRef.current = pipeline
     void pipeline.start()
 
+    let idleTimer: number | null = window.setTimeout(() => {
+      setCursorHidden(true)
+    }, 2000)
+
+    const onPointerMove = (): void => {
+      setCursorHidden(false)
+      if (idleTimer !== null) {
+        clearTimeout(idleTimer)
+      }
+      idleTimer = window.setTimeout(() => {
+        setCursorHidden(true)
+      }, 2000)
+    }
+
     const onKeyDown = (event: KeyboardEvent): void => {
       const key = event.key.toLowerCase()
       if (key === '1') pipeline.setDomainOverride('DOMAIN_VOID')
@@ -32,10 +47,16 @@ export function StageView() {
       else if (key === '6') pipeline.toggleCrowVanish()
       else if (key === 'b') pipeline.startBackgroundCapture()
       else if (key === 'r') pipeline.resetState()
+      else if (key === 'm') pipeline.toggleAudioMute()
     }
 
+    window.addEventListener('pointermove', onPointerMove, { passive: true })
     window.addEventListener('keydown', onKeyDown)
     return () => {
+      if (idleTimer !== null) {
+        clearTimeout(idleTimer)
+      }
+      window.removeEventListener('pointermove', onPointerMove)
       window.removeEventListener('keydown', onKeyDown)
       pipeline.destroy()
       pipelineRef.current = null
@@ -43,7 +64,11 @@ export function StageView() {
   }, [])
 
   return (
-    <main className="flex h-screen w-screen items-center justify-center overflow-hidden bg-black">
+    <main
+      className={`flex h-screen w-screen items-center justify-center overflow-hidden bg-black ${
+        cursorHidden ? 'cursor-none' : ''
+      }`}
+    >
       <canvas
         ref={canvasRef}
         width={OUTPUT_WIDTH}

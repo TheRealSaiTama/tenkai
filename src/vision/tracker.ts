@@ -53,6 +53,8 @@ export class VisionTracker {
   private invertSelfieMask = false
   private lastTimestampMs = 0
   private frameCounter = 0
+  private baseSegStride = 1
+  private fallbackSegStride = 2
   private segStride = 1
   private frameTimeEmaMs = 16.6
   private lastSegTimeMs = 0
@@ -68,9 +70,34 @@ export class VisionTracker {
       willReadFrequently: false,
     })
     if (!ctx) {
-      throw new Error('Failed to create 480x270 offscreen 2D context.')
+      throw new Error('Failed to create offscreen 2D context.')
     }
     this.offscreenCtx = ctx
+  }
+
+  get width(): number {
+    return this.offscreenCanvas.width
+  }
+
+  get height(): number {
+    return this.offscreenCanvas.height
+  }
+
+  setPerformanceProfile(
+    width: number,
+    height: number,
+    baseSegStride: number,
+    fallbackSegStride: number,
+  ): void {
+    if (this.offscreenCanvas.width !== width) {
+      this.offscreenCanvas.width = width
+    }
+    if (this.offscreenCanvas.height !== height) {
+      this.offscreenCanvas.height = height
+    }
+    this.baseSegStride = Math.max(1, baseSegStride)
+    this.fallbackSegStride = Math.max(this.baseSegStride, fallbackSegStride)
+    this.segStride = this.baseSegStride
   }
 
   get ready(): boolean {
@@ -207,9 +234,9 @@ export class VisionTracker {
     }
 
     if (lastFrameTimeMs > 22 || this.frameTimeEmaMs > 22) {
-      this.segStride = 2
+      this.segStride = this.fallbackSegStride
     } else if (this.frameTimeEmaMs < 17) {
-      this.segStride = 1
+      this.segStride = this.baseSegStride
     }
 
     const nowMs = performance.now()

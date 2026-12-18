@@ -6,6 +6,7 @@ export const ImpactShader = {
     uImpact: { value: 0 },
     uChromatic: { value: 0 },
     uInkVignette: { value: 0 },
+    uOutputFlipX: { value: 0 },
     uShakeOffset: { value: new THREE.Vector2(0, 0) },
     uZoom: { value: 1 },
     uOriginUv: { value: new THREE.Vector2(0.5, 0.5) },
@@ -26,6 +27,7 @@ uniform sampler2D tDiffuse;
 uniform float uImpact;
 uniform float uChromatic;
 uniform float uInkVignette;
+uniform float uOutputFlipX;
 uniform vec2 uShakeOffset;
 uniform float uZoom;
 uniform vec2 uOriginUv;
@@ -42,7 +44,8 @@ float hash11(float p) {
 }
 
 void main() {
-  vec2 zoomedUv = (vUv - 0.5) / max(uZoom, 1.0) + 0.5 + uShakeOffset;
+  vec2 baseUv = uOutputFlipX > 0.5 ? vec2(1.0 - vUv.x, vUv.y) : vUv;
+  vec2 zoomedUv = (baseUv - 0.5) / max(uZoom, 1.0) + 0.5 + uShakeOffset;
   vec2 safeUv = clamp(zoomedUv, 0.0, 1.0);
 
   vec3 color;

@@ -100,6 +100,8 @@ export class TenkaiCompositor {
   private orbAnchor: OrbAnchor = 'palm'
   private orbScale = 1.0
   private cheekLightIntensity = 1.0
+  private maxDpr = 1.5
+  private mirrorOutput = true
 
   private leftOrbOpacity = 0
   private rightOrbOpacity = 0
@@ -305,6 +307,15 @@ export class TenkaiCompositor {
     this.cheekLightIntensity = Math.max(0, Math.min(2.0, intensity))
   }
 
+  setMaxDpr(maxDpr: number): void {
+    this.maxDpr = Math.max(0.5, Math.min(2.0, maxDpr))
+    this.resize(this.width, this.height)
+  }
+
+  setMirrorOutput(mirror: boolean): void {
+    this.mirrorOutput = mirror
+  }
+
   triggerHollowPurple(nowMs: number, hands: SmoothedHand[]): boolean {
     const leftHand = hands.find((h) => h.slot === 'left') ?? null
     const rightHand = hands.find((h) => h.slot === 'right') ?? null
@@ -404,7 +415,7 @@ export class TenkaiCompositor {
     }
     this.width = width
     this.height = height
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5)
+    const dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr)
     this.renderer.setPixelRatio(dpr)
     this.renderer.setSize(width, height, false)
     this.composer.setPixelRatio(dpr)
@@ -750,6 +761,7 @@ export class TenkaiCompositor {
       hpEffects.chromatic,
     )
     this.impactPass.uniforms.uInkVignette.value = crowOut.inkVignette
+    this.impactPass.uniforms.uOutputFlipX.value = this.mirrorOutput ? 0 : 1
     this.impactPass.uniforms.uShakeOffset.value.set(
       domainShakeX + hpEffects.shakeX + crowOut.shakeX,
       domainShakeY + hpEffects.shakeY + crowOut.shakeY,

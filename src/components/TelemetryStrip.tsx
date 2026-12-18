@@ -1,4 +1,8 @@
-import type { TelemetrySnapshot, VfxState } from '../engine/types'
+import type {
+  PerformancePreset,
+  TelemetrySnapshot,
+  VfxState,
+} from '../engine/types'
 
 interface TelemetryStripProps {
   telemetry: TelemetrySnapshot
@@ -12,6 +16,12 @@ const STATE_BADGE: Record<VfxState, { label: string; color: string }> = {
   REVERSAL_RED: { label: 'REVERSAL RED', color: '#F43F5E' },
   HOLLOW_PURPLE: { label: 'HOLLOW PURPLE', color: '#A855F7' },
   CROW_VANISH: { label: 'CROW VANISH', color: '#F43F5E' },
+}
+
+const PRESET_LABEL: Record<PerformancePreset, string> = {
+  laptop_safe: 'SAFE',
+  balanced: 'BAL',
+  high_quality: 'HIGH',
 }
 
 export function TelemetryStrip({ telemetry }: TelemetryStripProps) {
@@ -29,7 +39,7 @@ export function TelemetryStrip({ telemetry }: TelemetryStripProps) {
 
   return (
     <div className="font-mono-tech flex flex-wrap items-center justify-between gap-3 border border-white/[0.08] bg-[#11141B] px-3.5 py-2 text-[11px] tracking-wider text-[#9CA3AF]">
-      <div className="flex flex-wrap items-center gap-4">
+      <div className="flex flex-wrap items-center gap-3.5">
         <div className="flex items-center gap-1.5">
           <span className="text-white/40">FPS</span>
           <span className={`font-semibold ${fpsColor}`}>{telemetry.fps}</span>
@@ -93,9 +103,29 @@ export function TelemetryStrip({ telemetry }: TelemetryStripProps) {
             <span className="text-white/45">{telemetry.segmentationRateHz}Hz</span>
           )}
         </div>
+
+        <div className="h-3 w-px bg-white/[0.08]" />
+
+        <span className="border border-white/[0.08] px-1.5 py-0.5 text-[10px] text-white/70">
+          {PRESET_LABEL[telemetry.performancePreset]}
+        </span>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
+        {!telemetry.mirrorOutput && (
+          <span className="border border-[#F59E0B]/50 bg-[#F59E0B]/10 px-1.5 py-0.5 text-[10px] text-[#F59E0B]">
+            RAW ORIENT
+          </span>
+        )}
+        <span
+          className={`border px-1.5 py-0.5 text-[10px] ${
+            telemetry.audio.muted
+              ? 'border-[#F43F5E]/40 text-[#F43F5E]/80'
+              : 'border-white/[0.08] text-[#22D3EE]'
+          }`}
+        >
+          {telemetry.audio.muted ? 'MUTED' : 'SFX'}
+        </span>
         {hasBlue && (
           <span className="border border-[#22D3EE]/50 bg-[#22D3EE]/15 px-1.5 py-0.5 text-[10px] text-[#22D3EE]">
             BLUE

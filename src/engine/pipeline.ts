@@ -1,3 +1,4 @@
+import { SfxEngine } from '../audio/sfxEngine'
 import {
   DualKnnClassifier,
   PER_HAND_CLASSES,
@@ -22,7 +23,7 @@ import { HandSmoother } from '../math/oneEuroFilter'
 import { TenkaiCompositor, type ActiveDomain } from '../vfx/compositor'
 import { DEFAULT_CROW_COUNT } from '../vfx/effects/crowFlock'
 import { MaskBuffer, type SilhouetteBox } from '../vision/maskBuffer'
-import { TRACKER_HEIGHT, TRACKER_WIDTH, VisionTracker } from '../vision/tracker'
+import { VisionTracker } from '../vision/tracker'
 import { WebcamController } from '../vision/webcam'
 import type {
   CameraLocks,
@@ -39,6 +40,7 @@ import type {
   OrbAnchor,
   PerHandClass,
   PerHandSample,
+  PerformancePreset,
   Point3D,
   RecordingStatus,
   SmoothedHand,
@@ -50,6 +52,74 @@ import type {
 
 export const OUTPUT_WIDTH = 1280
 export const OUTPUT_HEIGHT = 720
+
+const PRESET_STORAGE_KEY = 'tenkai-perf-preset'
+const MIRROR_STORAGE_KEY = 'tenkai-output-mirror'
+
+interface PresetSpec {
+  trackerWidth: number
+  trackerHeight: number
+  baseSegStride: number
+  fallbackSegStride: number
+  maxDpr: number
+  crowCount: number
+}
+
+const PRESET_SPECS: Record<PerformancePreset, PresetSpec> = {
+  laptop_safe: {
+    trackerWidth: 320,
+    trackerHeight: 180,
+    baseSegStride: 2,
+    fallbackSegStride: 3,
+    maxDpr: 1.0,
+    crowCount: 80,
+  },
+  balanced: {
+    trackerWidth: 480,
+    trackerHeight: 270,
+    baseSegStride: 1,
+    fallbackSegStride: 2,
+    maxDpr: 1.5,
+    crowCount: 120,
+  },
+  high_quality: {
+    trackerWidth: 640,
+    trackerHeight: 360,
+    baseSegStride: 1,
+    fallbackSegStride: 2,
+    maxDpr: 1.5,
+    crowCount: 180,
+  },
+}
+
+function loadStoredPreset(): PerformancePreset {
+  try {
+    const val = localStorage.getItem(PRESET_STORAGE_KEY)
+    if (val === 'laptop_safe' || val === 'balanced' || val === 'high_quality') {
+      return val
+    }
+  } catch {
+    return 'balanced'
+  }
+  return 'balanced'
+}
+
+function loadStoredMirror(queryMirrorParam: string | null): boolean {
+  if (queryMirrorParam === '0') {
+    return false
+  }
+  if (queryMirrorParam === '1') {
+    return true
+  }
+  try {
+    const val = localStorage.getItem(MIRROR_STORAGE_KEY)
+    if (val === 'false') return false
+    if (val === 'true') return true
+  } catch {
+    return true
+  }
+  return true
+}
 
 const HAND_CONNECTIONS: ReadonlyArray<readonly [number, number]> = [
   [0, 1],
@@ -135,6 +205,7 @@ export class TenkaiPipeline {
   private readonly smoother = new HandSmoother()
   private readonly classifier = new DualKnnClassifier()
   private readonly stateMachine = new GestureStateMachine()
+  private readonly sfx: SfxEngine
 
   private readonly singleLeftFeatureBuf = new Float32Array(SINGLE_HAND_FEATURE_DIM)
   private readonly singleRightFeatureBuf = new Float32Array(SINGLE_HAND_FEATURE_DIM)
@@ -153,6 +224,7 @@ export class TenkaiPipeline {
 
   private vfxState: VfxState = 'IDLE'
   private activeDomain: ActiveDomain = 'NONE'
+  private prevAudioDomain: ActiveDomain = 'NONE'
   private showDebugOverlay = false
   private rimIntensity = 1.0
   private bloomStrength = 0.45
@@ -160,6 +232,7 @@ export class TenkaiPipeline {
   private orbScale = 1.0
   private cheekLightIntensity = 1.0
   private hollowPurpleStage: HollowPurpleStage = 'IDLE'
+  private prevAudioHpStage: HollowPurpleStage = 'IDLE'
   private hollowPurpleProgress = 0
   private crowState: CrowTransitionState = 'VISIBLE'
   private crowProgress = 0
@@ -167,6 +240,8 @@ export class TenkaiPipeline {
   private crowCountSetting = DEFAULT_CROW_COUNT
   private liveSilhouetteBox: SilhouetteBox | null = null
   private plateNudgeUntilMs = 0
+  private performancePreset: PerformancePreset = 'balanced'
+  private mirrorOutput = true
   private errorBanner: string | null = null
   private modelsReady = false
   private activeDelegate: DelegateMode = 'GPU'
@@ -216,6 +291,14 @@ export class TenkaiPipeline {
 
     this.stageMode = options.stageMode
     this.onTelemetry = options.onTelemetry
+
+    const searchParams = new URLSearchParams(window.location.search)
+    this.sfx = new SfxEngine(searchParams.get('audio'))
+
+    this.performancePreset = loadStoredPreset()
+    this.mirrorOutput = loadStoredMirror(searchParams.get('mirror'))
+    this.applyPresetInternal(this.performancePreset, false)
+    this.compositor.setMirrorOutput(this.mirrorOutput)
 
     if (!options.stageMode && options.overlayCanvas) {
       this.overlayCanvas = options.overlayCanvas
@@ -304,7 +387,11 @@ export class TenkaiPipeline {
       }
 
       if (this.tracker.ready) {
-        this.webcam.drawToCanvas(this.tracker.offscreenCtx, TRACKER_WIDTH, TRACKER_HEIGHT)
+        this.webcam.drawToCanvas(
+          this.tracker.offscreenCtx,
+          this.tracker.width,
+          this.tracker.height,
+        )
         const trackerOut = this.tracker.processFrame(this.lastFrameTimeMs, this.maskBuffer)
         this.activeDelegate = trackerOut.delegate
         this.segSkipped = trackerOut.segmentationSkipped
@@ -341,6 +428,32 @@ export class TenkaiPipeline {
     const hpState = this.compositor.getHollowPurpleState()
     this.hollowPurpleStage = hpState.stage
     this.hollowPurpleProgress = hpState.progress
+
+    if (hpState.stage !== this.prevAudioHpStage) {
+      if (hpState.stage === 'CONVERGING') {
+        this.sfx.playHollowPurpleConverge()
+      } else if (hpState.stage === 'SNAP') {
+        this.sfx.playHollowPurpleBlast()
+      }
+      this.prevAudioHpStage = hpState.stage
+    }
+
+    if (this.activeDomain !== this.prevAudioDomain) {
+      if (this.activeDomain === 'DOMAIN_VOID') {
+        this.sfx.playDomainVoid()
+      } else if (this.activeDomain === 'DOMAIN_SHRINE') {
+        this.sfx.playDomainShrine()
+      }
+      this.prevAudioDomain = this.activeDomain
+    }
+
+    const hpIdle = hpState.stage === 'IDLE'
+    this.sfx.setBlueHum(
+      hpIdle && (this.leftEffect === 'BLUE' || this.rightEffect === 'BLUE'),
+    )
+    this.sfx.setRedHum(
+      hpIdle && (this.leftEffect === 'RED' || this.rightEffect === 'RED'),
+    )
 
     const crowInfo = this.compositor.getCrowState()
     this.crowState = crowInfo.state
@@ -701,13 +814,13 @@ export class TenkaiPipeline {
     if (started) {
       const next = this.compositor.getCrowState()
       this.crowState = next.state
-      if (
-        next.state === 'DISAPPEARING' &&
-        !this.stageMode &&
-        !this.hasBgPlate &&
-        this.activeDomain === 'NONE'
-      ) {
-        this.plateNudgeUntilMs = nowMs + 3800
+      if (next.state === 'DISAPPEARING') {
+        this.sfx.playCrows('out')
+        if (!this.stageMode && !this.hasBgPlate && this.activeDomain === 'NONE') {
+          this.plateNudgeUntilMs = nowMs + 3800
+        }
+      } else if (next.state === 'RESPAWNING') {
+        this.sfx.playCrows('in')
       }
       this.emitTelemetry(true)
     }
@@ -723,11 +836,88 @@ export class TenkaiPipeline {
     this.emitTelemetry(true)
   }
 
+  setPerformancePreset(preset: PerformancePreset): void {
+    this.applyPresetInternal(preset, true)
+    this.emitTelemetry(true)
+  }
+
+  private applyPresetInternal(preset: PerformancePreset, persist: boolean): void {
+    const spec = PRESET_SPECS[preset]
+    this.performancePreset = preset
+    this.tracker.setPerformanceProfile(
+      spec.trackerWidth,
+      spec.trackerHeight,
+      spec.baseSegStride,
+      spec.fallbackSegStride,
+    )
+    this.compositor.setMaxDpr(spec.maxDpr)
+    this.compositor.setCrowCount(spec.crowCount)
+    this.crowCountSetting = this.compositor.getCrowState().crowCountSetting
+    if (persist) {
+      try {
+        localStorage.setItem(PRESET_STORAGE_KEY, preset)
+      } catch {
+        return
+      }
+    }
+  }
+
+  setOutputMirror(mirror: boolean): void {
+    this.mirrorOutput = mirror
+    this.compositor.setMirrorOutput(mirror)
+    try {
+      localStorage.setItem(MIRROR_STORAGE_KEY, String(mirror))
+    } catch {
+      return
+    }
+    this.emitTelemetry(true)
+  }
+
+  toggleAudioMute(): void {
+    void this.sfx.unlock()
+    this.sfx.toggleMute()
+    this.emitTelemetry(true)
+  }
+
+  setAudioVolume(volume: number): void {
+    void this.sfx.unlock()
+    this.sfx.setVolume(volume)
+    this.emitTelemetry(true)
+  }
+
+  async testSfx(
+    kind: 'void' | 'shrine' | 'blue' | 'red' | 'purple' | 'crows',
+  ): Promise<void> {
+    await this.sfx.unlock()
+    if (kind === 'void') this.sfx.playDomainVoid()
+    else if (kind === 'shrine') this.sfx.playDomainShrine()
+    else if (kind === 'purple') this.sfx.playHollowPurpleBlast()
+    else if (kind === 'crows') this.sfx.playCrows('out')
+    else if (kind === 'blue') {
+      this.sfx.setBlueHum(true)
+      window.setTimeout(() => {
+        if (!this.destroyed && this.leftEffect !== 'BLUE' && this.rightEffect !== 'BLUE') {
+          this.sfx.setBlueHum(false)
+        }
+      }, 450)
+    } else if (kind === 'red') {
+      this.sfx.setRedHum(true)
+      window.setTimeout(() => {
+        if (!this.destroyed && this.leftEffect !== 'RED' && this.rightEffect !== 'RED') {
+          this.sfx.setRedHum(false)
+        }
+      }, 450)
+    }
+    this.emitTelemetry(true)
+  }
+
   resetState(): void {
     this.stateMachine.reset()
     this.compositor.resetEffects()
+    this.sfx.stopAllLoops()
     this.vfxState = 'IDLE'
     this.activeDomain = 'NONE'
+    this.prevAudioDomain = 'NONE'
     this.leftEffect = 'NONE'
     this.rightEffect = 'NONE'
     this.comboState = 'IDLE'
@@ -738,6 +928,7 @@ export class TenkaiPipeline {
     this.plateNudgeUntilMs = 0
     this.hollowPurpleFlash = false
     this.hollowPurpleStage = 'IDLE'
+    this.prevAudioHpStage = 'IDLE'
     this.hollowPurpleProgress = 0
     this.smoother.resetAll()
     this.maskBuffer.reset()
@@ -1024,6 +1215,9 @@ export class TenkaiPipeline {
       activeCrowCount: this.activeCrowCount,
       crowCountSetting: this.crowCountSetting,
       plateNudgeToast: !this.stageMode && nowMs < this.plateNudgeUntilMs,
+      performancePreset: this.performancePreset,
+      mirrorOutput: this.mirrorOutput,
+      audio: this.sfx.getState(),
       gesture,
     })
   }
@@ -1036,6 +1230,7 @@ export class TenkaiPipeline {
       cancelAnimationFrame(this.rafId)
       this.rafId = null
     }
+    this.sfx.dispose()
     this.tracker.close()
     this.webcam.stop()
     this.compositor.dispose()

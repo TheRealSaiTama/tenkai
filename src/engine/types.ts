@@ -33,6 +33,8 @@ export type HollowPurpleStage = 'IDLE' | 'CONVERGING' | 'SNAP' | 'BLAST' | 'DISS
 
 export type CrowTransitionState = 'VISIBLE' | 'DISAPPEARING' | 'HIDDEN' | 'RESPAWNING'
 
+export type PerformancePreset = 'laptop_safe' | 'balanced' | 'high_quality'
+
 export type ComboFsmState = 'IDLE' | 'SEAL_A' | 'SEAL_B' | 'SEAL_C' | 'TRIGGERED'
 
 export interface CameraLocks {
@@ -122,6 +124,13 @@ export interface GestureTelemetry {
   recording: RecordingStatus
 }
 
+export interface AudioTelemetry {
+  unlocked: boolean
+  muted: boolean
+  volume: number
+  overrideCount: number
+}
+
 export interface TelemetrySnapshot {
   fps: number
   frameTimeMs: number
@@ -155,5 +164,8 @@ export interface TelemetrySnapshot {
   activeCrowCount: number
   crowCountSetting: number
   plateNudgeToast: boolean
+  performancePreset: PerformancePreset
+  mirrorOutput: boolean
+  audio: AudioTelemetry
   gesture: GestureTelemetry
 }
