@@ -111,9 +111,11 @@ export function TelemetryStrip({ telemetry }: TelemetryStripProps) {
             CROW HIDDEN
           </span>
         )}
-        {gesture.hollowPurpleFlash && (
+        {(telemetry.hollowPurpleStage !== 'IDLE' || gesture.hollowPurpleFlash) && (
           <span className="border border-[#A855F7]/70 bg-[#A855F7]/25 px-1.5 py-0.5 text-[10px] text-[#A855F7]">
-            PURPLE MERGE
+            {telemetry.hollowPurpleStage !== 'IDLE'
+              ? `PURPLE · ${telemetry.hollowPurpleStage}`
+              : 'PURPLE MERGE'}
           </span>
         )}
         {telemetry.hasBackgroundPlate && (

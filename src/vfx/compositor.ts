@@ -3,10 +3,17 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
-import type { SmoothedHand } from '../engine/types'
+import type {
+  HandEffect,
+  HollowPurpleStage,
+  OrbAnchor,
+  SmoothedHand,
+} from '../engine/types'
+import { HollowPurpleEffect } from './effects/hollowPurple'
 import { createCompositeMaterial } from './shaders/compositePass'
 import { createDomainShrineMaterial } from './shaders/domainShrine'
 import { createDomainVoidMaterial } from './shaders/domainVoid'
+import { createEnergyOrbMaterial } from './shaders/energyOrb'
 import { ImpactShader } from './shaders/impactPass'
 
 export type ActiveDomain = 'NONE' | 'DOMAIN_VOID' | 'DOMAIN_SHRINE'
@@ -22,6 +29,8 @@ export interface CompositorFrameInput {
   maskHeight: number
   hasMask: boolean
   activeDomain: ActiveDomain
+  leftEffect: HandEffect
+  rightEffect: HandEffect
   hands: SmoothedHand[]
   dissolve?: number
 }
@@ -30,6 +39,8 @@ const DOMAIN_RT_WIDTH = 960
 const DOMAIN_RT_HEIGHT = 540
 const IMPACT_DURATION_MS = 68
 const PUNCH_DURATION_MS = 340
+const DEFAULT_LEFT_FALLBACK_UV = new THREE.Vector2(0.26, 0.44)
+const DEFAULT_RIGHT_FALLBACK_UV = new THREE.Vector2(0.74, 0.44)
 
 interface OptionalVideoDomain {
   video: HTMLVideoElement
@@ -46,6 +57,12 @@ export class TenkaiCompositor {
   private readonly compositeScene: THREE.Scene
   private readonly orthoCamera: THREE.OrthographicCamera
   private readonly compositeMaterial: THREE.ShaderMaterial
+
+  private readonly leftOrbMesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>
+  private readonly rightOrbMesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>
+  private readonly leftOrbMat: THREE.ShaderMaterial
+  private readonly rightOrbMat: THREE.ShaderMaterial
+  private readonly hollowPurple: HollowPurpleEffect
 
   private readonly domainScene: THREE.Scene
   private readonly domainQuad: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>
@@ -73,8 +90,22 @@ export class TenkaiCompositor {
   private domainProgress = 0
   private impactStartMs = -10000
   private originUv = new THREE.Vector2(0.5, 0.5)
+
   private rimIntensity = 1.0
   private bloomStrength = 0.45
+  private orbAnchor: OrbAnchor = 'palm'
+  private orbScale = 1.0
+  private cheekLightIntensity = 1.0
+
+  private leftOrbOpacity = 0
+  private rightOrbOpacity = 0
+  private leftOrbScaleLerp = 0.35
+  private rightOrbScaleLerp = 0.35
+  private readonly leftOrbUv = DEFAULT_LEFT_FALLBACK_UV.clone()
+  private readonly rightOrbUv = DEFAULT_RIGHT_FALLBACK_UV.clone()
+
+  private hpStage: HollowPurpleStage = 'IDLE'
+  private hpProgress = 0
   private disposed = false
 
   constructor(canvas: HTMLCanvasElement, width = 1280, height = 720) {
@@ -87,7 +118,8 @@ export class TenkaiCompositor {
       antialias: false,
       alpha: false,
     })
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5)
+    this.renderer.setPixelRatio(dpr)
     this.renderer.setSize(width, height, false)
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.NoToneMapping
@@ -99,7 +131,24 @@ export class TenkaiCompositor {
     this.compositeMaterial = createCompositeMaterial()
     const compositeMesh = new THREE.Mesh(this.quadGeometry, this.compositeMaterial)
     compositeMesh.frustumCulled = false
+    compositeMesh.renderOrder = 0
     this.compositeScene.add(compositeMesh)
+
+    this.leftOrbMat = createEnergyOrbMaterial(0)
+    this.leftOrbMesh = new THREE.Mesh(this.quadGeometry, this.leftOrbMat)
+    this.leftOrbMesh.frustumCulled = false
+    this.leftOrbMesh.visible = false
+    this.leftOrbMesh.renderOrder = 2
+    this.compositeScene.add(this.leftOrbMesh)
+
+    this.rightOrbMat = createEnergyOrbMaterial(1)
+    this.rightOrbMesh = new THREE.Mesh(this.quadGeometry, this.rightOrbMat)
+    this.rightOrbMesh.frustumCulled = false
+    this.rightOrbMesh.visible = false
+    this.rightOrbMesh.renderOrder = 2
+    this.compositeScene.add(this.rightOrbMesh)
+
+    this.hollowPurple = new HollowPurpleEffect(this.compositeScene, this.quadGeometry)
 
     this.domainScene = new THREE.Scene()
     this.domainVoidMaterial = createDomainVoidMaterial()
@@ -116,8 +165,22 @@ export class TenkaiCompositor {
       stencilBuffer: false,
     })
 
-    this.composer = new EffectComposer(this.renderer)
-    this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
+    const composerTarget = new THREE.WebGLRenderTarget(
+      Math.round(width * dpr),
+      Math.round(height * dpr),
+      {
+        type: this.renderer.capabilities.isWebGL2
+          ? THREE.HalfFloatType
+          : THREE.UnsignedByteType,
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        depthBuffer: false,
+        stencilBuffer: false,
+      },
+    )
+
+    this.composer = new EffectComposer(this.renderer, composerTarget)
+    this.composer.setPixelRatio(dpr)
     this.composer.setSize(width, height)
 
     const renderPass = new RenderPass(this.compositeScene, this.orthoCamera)
@@ -214,6 +277,61 @@ export class TenkaiCompositor {
 
   setRimIntensity(intensity: number): void {
     this.rimIntensity = Math.max(0, Math.min(2.5, intensity))
+  }
+
+  setOrbAnchor(anchor: OrbAnchor): void {
+    this.orbAnchor = anchor
+  }
+
+  setOrbScale(scale: number): void {
+    this.orbScale = Math.max(0.5, Math.min(1.8, scale))
+  }
+
+  setCheekLightIntensity(intensity: number): void {
+    this.cheekLightIntensity = Math.max(0, Math.min(2.0, intensity))
+  }
+
+  triggerHollowPurple(nowMs: number, hands: SmoothedHand[]): boolean {
+    const leftHand = hands.find((h) => h.slot === 'left') ?? null
+    const rightHand = hands.find((h) => h.slot === 'right') ?? null
+    if (leftHand) {
+      const pt = this.orbAnchor === 'index' ? leftHand.indexTip : leftHand.palmCenter
+      this.leftOrbUv.set(pt.x, 1 - pt.y)
+    }
+    if (rightHand) {
+      const pt = this.orbAnchor === 'index' ? rightHand.indexTip : rightHand.palmCenter
+      this.rightOrbUv.set(pt.x, 1 - pt.y)
+    }
+    return this.hollowPurple.trigger(
+      nowMs,
+      leftHand !== null,
+      rightHand !== null,
+      this.leftOrbUv,
+      this.rightOrbUv,
+    )
+  }
+
+  resetEffects(): void {
+    this.hollowPurple.reset()
+    this.leftOrbOpacity = 0
+    this.rightOrbOpacity = 0
+    this.leftOrbScaleLerp = 0.35
+    this.rightOrbScaleLerp = 0.35
+    this.leftOrbMesh.visible = false
+    this.rightOrbMesh.visible = false
+    this.hpStage = 'IDLE'
+    this.hpProgress = 0
+    this.domainProgress = 0
+    this.displayDomain = 'NONE'
+    this.lastDomain = 'NONE'
+    this.impactStartMs = -10000
+  }
+
+  getHollowPurpleState(): { stage: HollowPurpleStage; progress: number } {
+    return {
+      stage: this.hpStage,
+      progress: this.hpProgress,
+    }
   }
 
   uploadCleanPlate(canvas: HTMLCanvasElement): void {
@@ -332,6 +450,84 @@ export class TenkaiCompositor {
       this.compositeMaterial.uniforms.uDomainActive.value = 0
     }
 
+    const leftHand = input.hands.find((h) => h.slot === 'left') ?? null
+    const rightHand = input.hands.find((h) => h.slot === 'right') ?? null
+    if (leftHand) {
+      const pt = this.orbAnchor === 'index' ? leftHand.indexTip : leftHand.palmCenter
+      this.leftOrbUv.set(pt.x, 1 - pt.y)
+    } else {
+      this.leftOrbUv.copy(DEFAULT_LEFT_FALLBACK_UV)
+    }
+    if (rightHand) {
+      const pt = this.orbAnchor === 'index' ? rightHand.indexTip : rightHand.palmCenter
+      this.rightOrbUv.set(pt.x, 1 - pt.y)
+    } else {
+      this.rightOrbUv.copy(DEFAULT_RIGHT_FALLBACK_UV)
+    }
+
+    const aspect = this.width / Math.max(this.height, 1)
+    const hpEffects = this.hollowPurple.update({
+      nowMs: input.nowMs,
+      aspect,
+      orbScale: this.orbScale,
+      width: this.width,
+      height: this.height,
+      hasLeftHand: leftHand !== null,
+      hasRightHand: rightHand !== null,
+      leftUv: this.leftOrbUv,
+      rightUv: this.rightOrbUv,
+    })
+
+    this.hpStage = hpEffects.stage
+    this.hpProgress = hpEffects.progress
+
+    this.updateHandOrbs(
+      input.leftEffect,
+      input.rightEffect,
+      hpEffects.suppressHandOrbs,
+      input.dtMs,
+      elapsedSec,
+      aspect,
+    )
+
+    if (hpEffects.active) {
+      this.compositeMaterial.uniforms.uBlueOrbUv.value.copy(hpEffects.convergeBlueUv)
+      this.compositeMaterial.uniforms.uBlueOrbStrength.value = hpEffects.convergeOrbOpacity
+      this.compositeMaterial.uniforms.uRedOrbUv.value.copy(hpEffects.convergeRedUv)
+      this.compositeMaterial.uniforms.uRedOrbStrength.value = hpEffects.convergeOrbOpacity
+      this.compositeMaterial.uniforms.uPurpleOrbUv.value.copy(hpEffects.midpointUv)
+      this.compositeMaterial.uniforms.uPurpleOrbStrength.value =
+        hpEffects.purpleLightStrength
+    } else {
+      let blueStrength = 0
+      let redStrength = 0
+      const blueUv = this.compositeMaterial.uniforms.uBlueOrbUv.value as THREE.Vector2
+      const redUv = this.compositeMaterial.uniforms.uRedOrbUv.value as THREE.Vector2
+
+      if (input.leftEffect === 'BLUE' || (this.leftOrbOpacity > 0.01 && this.leftOrbMat.uniforms.uMode.value < 0.5)) {
+        blueUv.copy(this.leftOrbUv)
+        blueStrength = Math.max(blueStrength, this.leftOrbOpacity)
+      }
+      if (input.rightEffect === 'BLUE' || (this.rightOrbOpacity > 0.01 && this.rightOrbMat.uniforms.uMode.value < 0.5)) {
+        blueUv.copy(this.rightOrbUv)
+        blueStrength = Math.max(blueStrength, this.rightOrbOpacity)
+      }
+      if (input.leftEffect === 'RED' || (this.leftOrbOpacity > 0.01 && this.leftOrbMat.uniforms.uMode.value > 0.5)) {
+        redUv.copy(this.leftOrbUv)
+        redStrength = Math.max(redStrength, this.leftOrbOpacity)
+      }
+      if (input.rightEffect === 'RED' || (this.rightOrbOpacity > 0.01 && this.rightOrbMat.uniforms.uMode.value > 0.5)) {
+        redUv.copy(this.rightOrbUv)
+        redStrength = Math.max(redStrength, this.rightOrbOpacity)
+      }
+
+      this.compositeMaterial.uniforms.uBlueOrbStrength.value = blueStrength
+      this.compositeMaterial.uniforms.uRedOrbStrength.value = redStrength
+      this.compositeMaterial.uniforms.uPurpleOrbStrength.value = 0
+    }
+
+    this.compositeMaterial.uniforms.uCheekLightIntensity.value =
+      this.cheekLightIntensity
     this.compositeMaterial.uniforms.uDomainProgress.value = this.domainProgress
     this.compositeMaterial.uniforms.uOriginUv.value.copy(this.originUv)
     this.compositeMaterial.uniforms.uResolution.value.set(this.width, this.height)
@@ -339,8 +535,59 @@ export class TenkaiCompositor {
     this.compositeMaterial.uniforms.uRimIntensity.value = this.rimIntensity
     this.compositeMaterial.uniforms.uDissolve.value = input.dissolve ?? 0
 
-    this.updateImpactUniforms(input.nowMs, elapsedSec)
+    this.updateImpactUniforms(input.nowMs, elapsedSec, hpEffects)
     this.composer.render()
+  }
+
+  private updateHandOrbs(
+    leftEffect: HandEffect,
+    rightEffect: HandEffect,
+    suppress: boolean,
+    dtMs: number,
+    elapsedSec: number,
+    aspect: number,
+  ): void {
+    const invAspect = 1 / Math.max(aspect, 0.1)
+    const rate = Math.min(1, dtMs * 0.016)
+
+    const leftActive = !suppress && leftEffect !== 'NONE'
+    const rightActive = !suppress && rightEffect !== 'NONE'
+
+    if (leftActive) {
+      this.leftOrbMat.uniforms.uMode.value = leftEffect === 'BLUE' ? 0 : 1
+    }
+    if (rightActive) {
+      this.rightOrbMat.uniforms.uMode.value = rightEffect === 'BLUE' ? 0 : 1
+    }
+
+    this.leftOrbOpacity += ((leftActive ? 1 : 0) - this.leftOrbOpacity) * rate
+    this.rightOrbOpacity += ((rightActive ? 1 : 0) - this.rightOrbOpacity) * rate
+    this.leftOrbScaleLerp += ((leftActive ? 1 : 0.35) - this.leftOrbScaleLerp) * rate
+    this.rightOrbScaleLerp += ((rightActive ? 1 : 0.35) - this.rightOrbScaleLerp) * rate
+
+    if (this.leftOrbOpacity > 0.01 && !suppress) {
+      const r = 0.17 * this.orbScale * this.leftOrbScaleLerp
+      this.leftOrbMesh.position.set(this.leftOrbUv.x * 2 - 1, this.leftOrbUv.y * 2 - 1, 0)
+      this.leftOrbMesh.scale.set(r * invAspect, r, 1)
+      this.leftOrbMesh.visible = true
+      this.leftOrbMat.uniforms.uTime.value = elapsedSec
+      this.leftOrbMat.uniforms.uOpacity.value = this.leftOrbOpacity
+      this.leftOrbMat.uniforms.uPulse.value = 0.5 + 0.5 * Math.sin(elapsedSec * 7.0)
+    } else {
+      this.leftOrbMesh.visible = false
+    }
+
+    if (this.rightOrbOpacity > 0.01 && !suppress) {
+      const r = 0.17 * this.orbScale * this.rightOrbScaleLerp
+      this.rightOrbMesh.position.set(this.rightOrbUv.x * 2 - 1, this.rightOrbUv.y * 2 - 1, 0)
+      this.rightOrbMesh.scale.set(r * invAspect, r, 1)
+      this.rightOrbMesh.visible = true
+      this.rightOrbMat.uniforms.uTime.value = elapsedSec
+      this.rightOrbMat.uniforms.uOpacity.value = this.rightOrbOpacity
+      this.rightOrbMat.uniforms.uPulse.value = 0.5 + 0.5 * Math.sin(elapsedSec * 7.0)
+    } else {
+      this.rightOrbMesh.visible = false
+    }
   }
 
   private uploadMaskTexture(maskFloat: Float32Array, w: number, h: number): void {
@@ -420,35 +667,47 @@ export class TenkaiCompositor {
     }
   }
 
-  private updateImpactUniforms(nowMs: number, elapsedSec: number): void {
+  private updateImpactUniforms(
+    nowMs: number,
+    elapsedSec: number,
+    hpEffects: ReturnType<HollowPurpleEffect['update']>,
+  ): void {
     const sinceImpact = nowMs - this.impactStartMs
     const impactActive = sinceImpact >= 0 && sinceImpact <= IMPACT_DURATION_MS
     const punchActive = sinceImpact >= 0 && sinceImpact <= PUNCH_DURATION_MS
 
-    const impactStrength = impactActive
+    const domainImpact = impactActive
       ? 1 - (sinceImpact / IMPACT_DURATION_MS) * 0.25
       : 0
 
-    let zoom = 1
-    let chromatic = 0
-    let shakeX = 0
-    let shakeY = 0
+    let domainZoom = 1
+    let domainChromatic = 0
+    let domainShakeX = 0
+    let domainShakeY = 0
 
     if (punchActive) {
       const t = sinceImpact / PUNCH_DURATION_MS
       const decay = 1 - t
       const punchCurve = Math.sin(Math.min(1, t * 2.2) * Math.PI * 0.5) * decay
-      zoom = 1 + 0.065 * punchCurve
-      chromatic = 0.015 * decay * decay
-      shakeX = Math.sin(nowMs * 0.27) * 0.011 * decay * decay
-      shakeY = Math.cos(nowMs * 0.34) * 0.009 * decay * decay
+      domainZoom = 1 + 0.065 * punchCurve
+      domainChromatic = 0.015 * decay * decay
+      domainShakeX = Math.sin(nowMs * 0.27) * 0.011 * decay * decay
+      domainShakeY = Math.cos(nowMs * 0.34) * 0.009 * decay * decay
     }
 
-    this.impactPass.uniforms.uImpact.value = impactStrength
-    this.impactPass.uniforms.uChromatic.value = chromatic
-    this.impactPass.uniforms.uShakeOffset.value.set(shakeX, shakeY)
-    this.impactPass.uniforms.uZoom.value = zoom
-    this.impactPass.uniforms.uOriginUv.value.copy(this.originUv)
+    this.impactPass.uniforms.uImpact.value = Math.max(domainImpact, hpEffects.impact)
+    this.impactPass.uniforms.uChromatic.value = Math.max(
+      domainChromatic,
+      hpEffects.chromatic,
+    )
+    this.impactPass.uniforms.uShakeOffset.value.set(
+      domainShakeX + hpEffects.shakeX,
+      domainShakeY + hpEffects.shakeY,
+    )
+    this.impactPass.uniforms.uZoom.value = Math.max(domainZoom, hpEffects.zoom)
+    this.impactPass.uniforms.uOriginUv.value.copy(
+      hpEffects.active ? hpEffects.midpointUv : this.originUv,
+    )
     this.impactPass.uniforms.uTime.value = elapsedSec
     this.impactPass.uniforms.uResolution.value.set(this.width, this.height)
   }
@@ -475,6 +734,9 @@ export class TenkaiCompositor {
       this.maskTexture.dispose()
     }
 
+    this.hollowPurple.dispose()
+    this.leftOrbMat.dispose()
+    this.rightOrbMat.dispose()
     this.domainRenderTarget.dispose()
     this.domainVoidMaterial.dispose()
     this.domainShrineMaterial.dispose()

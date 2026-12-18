@@ -33,6 +33,8 @@ import type {
   GestureTunerConfig,
   HandEffect,
   HandSlot,
+  HollowPurpleStage,
+  OrbAnchor,
   PerHandClass,
   PerHandSample,
   Point3D,
@@ -152,6 +154,11 @@ export class TenkaiPipeline {
   private showDebugOverlay = false
   private rimIntensity = 1.0
   private bloomStrength = 0.45
+  private orbAnchor: OrbAnchor = 'palm'
+  private orbScale = 1.0
+  private cheekLightIntensity = 1.0
+  private hollowPurpleStage: HollowPurpleStage = 'IDLE'
+  private hollowPurpleProgress = 0
   private errorBanner: string | null = null
   private modelsReady = false
   private activeDelegate: DelegateMode = 'GPU'
@@ -316,9 +323,30 @@ export class TenkaiPipeline {
       maskHeight: this.maskBuffer.height,
       hasMask: this.maskBuffer.hasData,
       activeDomain: this.activeDomain,
+      leftEffect: this.leftEffect,
+      rightEffect: this.rightEffect,
       hands: this.smoothedHands,
       dissolve: 0,
     })
+
+    const hpState = this.compositor.getHollowPurpleState()
+    this.hollowPurpleStage = hpState.stage
+    this.hollowPurpleProgress = hpState.progress
+    if (hpState.stage !== 'IDLE') {
+      this.hollowPurpleFlash = true
+      this.vfxState = 'HOLLOW_PURPLE'
+    } else if (this.vfxState === 'HOLLOW_PURPLE') {
+      this.hollowPurpleFlash = false
+      this.vfxState = this.crowHidden
+        ? 'CROW_VANISH'
+        : this.activeDomain !== 'NONE'
+          ? this.activeDomain
+          : this.leftEffect === 'BLUE' || this.rightEffect === 'BLUE'
+            ? 'LAPSE_BLUE'
+            : this.leftEffect === 'RED' || this.rightEffect === 'RED'
+              ? 'REVERSAL_RED'
+              : 'IDLE'
+    }
 
     if (!this.stageMode && this.overlayCtx) {
       this.overlayCtx.clearRect(0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT)
@@ -473,6 +501,10 @@ export class TenkaiPipeline {
     this.comboState = fsmOut.comboState
     this.crowHidden = fsmOut.crowHidden
     this.hollowPurpleFlash = fsmOut.hollowPurpleFlash
+
+    if (fsmOut.hollowPurpleMergeTriggered) {
+      this.compositor.triggerHollowPurple(nowMs, this.smoothedHands)
+    }
   }
 
   private captureRecordingFrame(
@@ -635,8 +667,14 @@ export class TenkaiPipeline {
   }
 
   triggerHollowPurpleBurst(): void {
-    this.stateMachine.triggerHollowPurpleBurst()
-    this.emitTelemetry(true)
+    const nowMs = performance.now()
+    if (this.compositor.triggerHollowPurple(nowMs, this.smoothedHands)) {
+      this.stateMachine.triggerHollowPurpleBurst(nowMs)
+      this.hollowPurpleStage = 'CONVERGING'
+      this.hollowPurpleProgress = 0
+      this.hollowPurpleFlash = true
+      this.emitTelemetry(true)
+    }
   }
 
   toggleCrowVanish(): void {
@@ -646,6 +684,7 @@ export class TenkaiPipeline {
 
   resetState(): void {
     this.stateMachine.reset()
+    this.compositor.resetEffects()
     this.vfxState = 'IDLE'
     this.activeDomain = 'NONE'
     this.leftEffect = 'NONE'
@@ -653,6 +692,8 @@ export class TenkaiPipeline {
     this.comboState = 'IDLE'
     this.crowHidden = false
     this.hollowPurpleFlash = false
+    this.hollowPurpleStage = 'IDLE'
+    this.hollowPurpleProgress = 0
     this.smoother.resetAll()
     this.maskBuffer.reset()
     this.cancelBackgroundCapture()
@@ -682,6 +723,24 @@ export class TenkaiPipeline {
   setBloomStrength(value: number): void {
     this.bloomStrength = Math.max(0, Math.min(1.5, value))
     this.compositor.setBloomStrength(this.bloomStrength)
+    this.emitTelemetry(true)
+  }
+
+  setOrbAnchor(anchor: OrbAnchor): void {
+    this.orbAnchor = anchor
+    this.compositor.setOrbAnchor(anchor)
+    this.emitTelemetry(true)
+  }
+
+  setOrbScale(scale: number): void {
+    this.orbScale = Math.max(0.5, Math.min(1.8, scale))
+    this.compositor.setOrbScale(this.orbScale)
+    this.emitTelemetry(true)
+  }
+
+  setCheekLightIntensity(intensity: number): void {
+    this.cheekLightIntensity = Math.max(0, Math.min(2.0, intensity))
+    this.compositor.setCheekLightIntensity(this.cheekLightIntensity)
     this.emitTelemetry(true)
   }
 
@@ -908,6 +967,11 @@ export class TenkaiPipeline {
       showDebugOverlay: this.showDebugOverlay,
       rimIntensity: this.rimIntensity,
       bloomStrength: this.bloomStrength,
+      orbAnchor: this.orbAnchor,
+      orbScale: this.orbScale,
+      cheekLightIntensity: this.cheekLightIntensity,
+      hollowPurpleStage: this.hollowPurpleStage,
+      hollowPurpleProgress: Number(this.hollowPurpleProgress.toFixed(2)),
       gesture,
     })
   }

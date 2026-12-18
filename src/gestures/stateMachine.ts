@@ -42,7 +42,7 @@ export interface StateMachineOutput {
 const ORB_RELEASE_GRACE_MS = 250
 const SEAL_CONFIRM_MS = 55
 const TRIGGERED_DISPLAY_MS = 900
-const HOLLOW_PURPLE_FLASH_MS = 1800
+const HOLLOW_PURPLE_FLASH_MS = 2150
 
 export class GestureStateMachine {
   private config: GestureTunerConfig = { ...DEFAULT_TUNER_CONFIG }

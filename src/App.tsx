@@ -48,6 +48,11 @@ const INITIAL_TELEMETRY: TelemetrySnapshot = {
   showDebugOverlay: false,
   rimIntensity: 1.0,
   bloomStrength: 0.45,
+  orbAnchor: 'palm',
+  orbScale: 1.0,
+  cheekLightIntensity: 1.0,
+  hollowPurpleStage: 'IDLE',
+  hollowPurpleProgress: 0,
   gesture: {
     twoHandClass: 'neutral',
     twoHandConfidences: {
@@ -468,6 +473,66 @@ function StudioView() {
                     pipelineRef.current?.setBloomStrength(Number(e.target.value))
                   }
                   className="accent-[#A855F7]"
+                />
+              </label>
+
+              <div className="flex items-center justify-between pt-1">
+                <span className="font-mono-tech text-[10px] text-white/70">
+                  Orb Anchor
+                </span>
+                <div className="flex items-center gap-1">
+                  {(['palm', 'index'] as const).map((anchor) => (
+                    <button
+                      key={anchor}
+                      type="button"
+                      onClick={() => pipelineRef.current?.setOrbAnchor(anchor)}
+                      className={`font-mono-tech border px-2 py-0.5 text-[10px] uppercase transition ${
+                        telemetry.orbAnchor === anchor
+                          ? 'border-[#22D3EE] bg-[#22D3EE]/15 text-[#22D3EE]'
+                          : 'border-white/[0.08] bg-[#11141B] text-white/45'
+                      }`}
+                    >
+                      {anchor}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <label className="font-mono-tech flex flex-col gap-1 text-[10px] text-white/70">
+                <div className="flex justify-between">
+                  <span>Orb Scale</span>
+                  <span className="text-[#22D3EE]">{telemetry.orbScale.toFixed(2)}x</span>
+                </div>
+                <input
+                  type="range"
+                  min={0.5}
+                  max={1.8}
+                  step={0.05}
+                  value={telemetry.orbScale}
+                  onChange={(e) =>
+                    pipelineRef.current?.setOrbScale(Number(e.target.value))
+                  }
+                  className="accent-[#22D3EE]"
+                />
+              </label>
+
+              <label className="font-mono-tech flex flex-col gap-1 text-[10px] text-white/70">
+                <div className="flex justify-between">
+                  <span>Cheek Light</span>
+                  <span className="text-[#F43F5E]">
+                    {telemetry.cheekLightIntensity.toFixed(2)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={2.0}
+                  step={0.05}
+                  value={telemetry.cheekLightIntensity}
+                  onChange={(e) =>
+                    pipelineRef.current?.setCheekLightIntensity(Number(e.target.value))
+                  }
+                  className="accent-[#F43F5E]"
                 />
               </label>
             </section>

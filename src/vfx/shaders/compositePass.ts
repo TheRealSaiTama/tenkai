@@ -28,6 +28,14 @@ uniform float uTime;
 uniform float uRimIntensity;
 uniform float uDissolve;
 
+uniform vec2 uBlueOrbUv;
+uniform float uBlueOrbStrength;
+uniform vec2 uRedOrbUv;
+uniform float uRedOrbStrength;
+uniform vec2 uPurpleOrbUv;
+uniform float uPurpleOrbStrength;
+uniform float uCheekLightIntensity;
+
 varying vec2 vUv;
 
 float hash21(vec2 p) {
@@ -55,6 +63,38 @@ vec2 toVideoUv(vec2 screenUv) {
   );
 }
 
+vec3 computeOrbLightCast(float aspect, float personAlpha, float edgeGrad) {
+  if (uCheekLightIntensity <= 0.001) {
+    return vec3(0.0);
+  }
+
+  float silhouetteWeight = uHasMask > 0.5
+    ? personAlpha * (0.58 + 0.72 * edgeGrad)
+    : 0.45;
+
+  vec3 totalLight = vec3(0.0);
+
+  if (uBlueOrbStrength > 0.001) {
+    float dBlue = length((vUv - uBlueOrbUv) * vec2(aspect, 1.0));
+    float falloffBlue = exp(-dBlue * 3.35) * uBlueOrbStrength;
+    totalLight += vec3(0.12, 0.78, 1.45) * falloffBlue;
+  }
+
+  if (uRedOrbStrength > 0.001) {
+    float dRed = length((vUv - uRedOrbUv) * vec2(aspect, 1.0));
+    float falloffRed = exp(-dRed * 3.35) * uRedOrbStrength;
+    totalLight += vec3(1.45, 0.16, 0.22) * falloffRed;
+  }
+
+  if (uPurpleOrbStrength > 0.001) {
+    float dPurple = length((vUv - uPurpleOrbUv) * vec2(aspect, 1.0));
+    float falloffPurple = (0.28 + 0.82 * exp(-dPurple * 1.95)) * uPurpleOrbStrength;
+    totalLight += vec3(0.88, 0.26, 1.55) * falloffPurple;
+  }
+
+  return totalLight * silhouetteWeight * uCheekLightIntensity;
+}
+
 void main() {
   vec2 videoUv = toVideoUv(vUv);
   vec3 liveColor = texture2D(uVideoTex, videoUv).rgb;
@@ -78,17 +118,20 @@ void main() {
     edgeGrad = smoothstep(0.06, 0.48, rawGrad) * smoothstep(0.08, 0.55, mCenter);
   }
 
+  float aspect = uResolution.x / max(uResolution.y, 1.0);
+  vec3 orbLight = computeOrbLightCast(aspect, personAlpha, edgeGrad);
+  vec3 litLiveColor = liveColor + orbLight * (1.0 - liveColor * 0.35);
+
   vec3 cleanBg = uHasPlate > 0.5
     ? texture2D(uPlateTex, vUv).rgb
     : liveColor;
 
   if (uDomainProgress <= 0.001) {
-    vec3 baseFeed = mix(cleanBg, liveColor, 1.0 - clamp(uDissolve, 0.0, 1.0));
+    vec3 baseFeed = mix(cleanBg, litLiveColor, 1.0 - clamp(uDissolve, 0.0, 1.0));
     gl_FragColor = vec4(baseFeed, 1.0);
     return;
   }
 
-  float aspect = uResolution.x / max(uResolution.y, 1.0);
   vec2 delta = (vUv - uOriginUv) * vec2(aspect, 1.0);
   float dist = length(delta);
   float angle = atan(delta.y, delta.x);
@@ -105,11 +148,11 @@ void main() {
     ? vec3(0.2, 0.92, 1.55)
     : vec3(1.55, 0.34, 0.16);
 
-  vec3 subjectColor = liveColor + rimTint * edgeGrad * uRimIntensity * reveal;
+  vec3 subjectColor = litLiveColor + rimTint * edgeGrad * uRimIntensity * reveal;
   float effectivePersonAlpha = personAlpha * (1.0 - clamp(uDissolve, 0.0, 1.0));
 
   vec3 domainComposite = mix(domainBg, subjectColor, effectivePersonAlpha);
-  vec3 finalColor = mix(liveColor, domainComposite, reveal);
+  vec3 finalColor = mix(litLiveColor, domainComposite, reveal);
 
   float ringBand = exp(-abs(dist + jitter - frontier) * 58.0);
   float ringActive = smoothstep(0.0, 0.06, uDomainProgress) * (1.0 - smoothstep(0.92, 1.0, uDomainProgress));
@@ -141,6 +184,13 @@ export function createCompositeMaterial(): THREE.ShaderMaterial {
       uTime: { value: 0 },
       uRimIntensity: { value: 1.0 },
       uDissolve: { value: 0 },
+      uBlueOrbUv: { value: new THREE.Vector2(0.26, 0.44) },
+      uBlueOrbStrength: { value: 0 },
+      uRedOrbUv: { value: new THREE.Vector2(0.74, 0.44) },
+      uRedOrbStrength: { value: 0 },
+      uPurpleOrbUv: { value: new THREE.Vector2(0.5, 0.5) },
+      uPurpleOrbStrength: { value: 0 },
+      uCheekLightIntensity: { value: 1.0 },
     },
     vertexShader: COMPOSITE_VERTEX,
     fragmentShader: COMPOSITE_FRAGMENT,

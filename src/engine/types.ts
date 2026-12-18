@@ -27,6 +27,10 @@ export type GestureClass = TwoHandClass | PerHandClass
 
 export type HandEffect = 'NONE' | 'BLUE' | 'RED'
 
+export type OrbAnchor = 'palm' | 'index'
+
+export type HollowPurpleStage = 'IDLE' | 'CONVERGING' | 'SNAP' | 'BLAST' | 'DISSIPATE'
+
 export type ComboFsmState = 'IDLE' | 'SEAL_A' | 'SEAL_B' | 'SEAL_C' | 'TRIGGERED'
 
 export interface CameraLocks {
@@ -139,5 +143,10 @@ export interface TelemetrySnapshot {
   showDebugOverlay: boolean
   rimIntensity: number
   bloomStrength: number
+  orbAnchor: OrbAnchor
+  orbScale: number
+  cheekLightIntensity: number
+  hollowPurpleStage: HollowPurpleStage
+  hollowPurpleProgress: number
   gesture: GestureTelemetry
 }
