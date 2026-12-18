@@ -11,6 +11,24 @@ export type VfxState =
   | 'HOLLOW_PURPLE'
   | 'CROW_VANISH'
 
+export type TwoHandClass =
+  | 'neutral'
+  | 'domain_void'
+  | 'domain_shrine'
+  | 'seal_a'
+  | 'seal_b'
+  | 'seal_c'
+
+export type PerHandClass = 'neutral_hand' | 'lapse_blue' | 'reversal_red'
+
+export type GestureBankKind = 'two_hand' | 'per_hand'
+
+export type GestureClass = TwoHandClass | PerHandClass
+
+export type HandEffect = 'NONE' | 'BLUE' | 'RED'
+
+export type ComboFsmState = 'IDLE' | 'SEAL_A' | 'SEAL_B' | 'SEAL_C' | 'TRIGGERED'
+
 export interface CameraLocks {
   exposureLocked: boolean
   whiteBalanceLocked: boolean
@@ -47,6 +65,57 @@ export interface SmoothedHand {
   landmarks: Point3D[]
 }
 
+export interface TwoHandSample {
+  label: TwoHandClass
+  vector: number[]
+  handCount: number
+}
+
+export interface PerHandSample {
+  label: PerHandClass
+  vector: number[]
+}
+
+export interface GestureTunerConfig {
+  holdMs: number
+  graceMs: number
+  cooldownMs: number
+  minVoteRatio: number
+  maxMeanDistance: number
+  mergeRadius: number
+  sealStepWindowMs: number
+  twoSealMode: boolean
+}
+
+export interface RecordingStatus {
+  active: boolean
+  bank: GestureBankKind
+  label: GestureClass
+  mode: 'burst' | 'hold'
+  countdown: number
+  captured: number
+  target: number
+}
+
+export interface GestureTelemetry {
+  twoHandClass: TwoHandClass
+  twoHandConfidences: Record<TwoHandClass, number>
+  leftHandClass: PerHandClass
+  rightHandClass: PerHandClass
+  leftHandConfidences: Record<PerHandClass, number>
+  rightHandConfidences: Record<PerHandClass, number>
+  leftEffect: HandEffect
+  rightEffect: HandEffect
+  comboState: ComboFsmState
+  crowHidden: boolean
+  hollowPurpleFlash: boolean
+  palmDistance: number | null
+  twoHandCounts: Record<TwoHandClass, number>
+  perHandCounts: Record<PerHandClass, number>
+  config: GestureTunerConfig
+  recording: RecordingStatus
+}
+
 export interface TelemetrySnapshot {
   fps: number
   frameTimeMs: number
@@ -68,4 +137,5 @@ export interface TelemetrySnapshot {
   rightHandActive: boolean
   mirrored: boolean
   showDebugOverlay: boolean
+  gesture: GestureTelemetry
 }

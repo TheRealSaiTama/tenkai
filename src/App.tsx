@@ -10,9 +10,11 @@ import {
   RotateCcw,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { GestureRecorder } from './components/GestureRecorder'
 import { IntroShutter } from './components/IntroShutter'
 import { StageView } from './components/StageView'
 import { TelemetryStrip } from './components/TelemetryStrip'
+import { DEFAULT_TUNER_CONFIG } from './gestures/stateMachine'
 import { OUTPUT_HEIGHT, OUTPUT_WIDTH, TenkaiPipeline } from './engine/pipeline'
 import type { TelemetrySnapshot, VfxState } from './engine/types'
 
@@ -43,6 +45,58 @@ const INITIAL_TELEMETRY: TelemetrySnapshot = {
   rightHandActive: false,
   mirrored: true,
   showDebugOverlay: true,
+  gesture: {
+    twoHandClass: 'neutral',
+    twoHandConfidences: {
+      neutral: 1,
+      domain_void: 0,
+      domain_shrine: 0,
+      seal_a: 0,
+      seal_b: 0,
+      seal_c: 0,
+    },
+    leftHandClass: 'neutral_hand',
+    rightHandClass: 'neutral_hand',
+    leftHandConfidences: {
+      neutral_hand: 1,
+      lapse_blue: 0,
+      reversal_red: 0,
+    },
+    rightHandConfidences: {
+      neutral_hand: 1,
+      lapse_blue: 0,
+      reversal_red: 0,
+    },
+    leftEffect: 'NONE',
+    rightEffect: 'NONE',
+    comboState: 'IDLE',
+    crowHidden: false,
+    hollowPurpleFlash: false,
+    palmDistance: null,
+    twoHandCounts: {
+      neutral: 0,
+      domain_void: 0,
+      domain_shrine: 0,
+      seal_a: 0,
+      seal_b: 0,
+      seal_c: 0,
+    },
+    perHandCounts: {
+      neutral_hand: 0,
+      lapse_blue: 0,
+      reversal_red: 0,
+    },
+    config: DEFAULT_TUNER_CONFIG,
+    recording: {
+      active: false,
+      bank: 'two_hand',
+      label: 'neutral',
+      mode: 'burst',
+      countdown: 0,
+      captured: 0,
+      target: 0,
+    },
+  },
 }
 
 const OVERRIDE_BUTTONS: ReadonlyArray<{
@@ -62,6 +116,7 @@ const OVERRIDE_BUTTONS: ReadonlyArray<{
 function StudioView() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const pipelineRef = useRef<TenkaiPipeline | null>(null)
+  const [pipelineInstance, setPipelineInstance] = useState<TenkaiPipeline | null>(null)
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(INITIAL_TELEMETRY)
   const [drawerOpen, setDrawerOpen] = useState(true)
 
@@ -77,6 +132,7 @@ function StudioView() {
       onTelemetry: setTelemetry,
     })
     pipelineRef.current = pipeline
+    setPipelineInstance(pipeline)
     void pipeline.start()
 
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -85,11 +141,11 @@ function StudioView() {
         return
       }
       const key = event.key.toLowerCase()
-      if (key === '1') pipeline.setVfxState('DOMAIN_VOID')
-      else if (key === '2') pipeline.setVfxState('DOMAIN_SHRINE')
-      else if (key === '3') pipeline.setVfxState('LAPSE_BLUE')
-      else if (key === '4') pipeline.setVfxState('REVERSAL_RED')
-      else if (key === '5') pipeline.setVfxState('HOLLOW_PURPLE')
+      if (key === '1') pipeline.setDomainOverride('DOMAIN_VOID')
+      else if (key === '2') pipeline.setDomainOverride('DOMAIN_SHRINE')
+      else if (key === '3') pipeline.toggleBlueOverride()
+      else if (key === '4') pipeline.toggleRedOverride()
+      else if (key === '5') pipeline.triggerHollowPurpleBurst()
       else if (key === '6') pipeline.toggleCrowVanish()
       else if (key === 'b') pipeline.startBackgroundCapture()
       else if (key === 'r') pipeline.resetState()
@@ -101,6 +157,7 @@ function StudioView() {
       window.removeEventListener('keydown', onKeyDown)
       pipeline.destroy()
       pipelineRef.current = null
+      setPipelineInstance(null)
     }
   }, [])
 
@@ -122,11 +179,33 @@ function StudioView() {
     })
   }
 
+  const isOverrideActive = (state: VfxState): boolean => {
+    if (state === 'LAPSE_BLUE') {
+      return (
+        telemetry.gesture.leftEffect === 'BLUE' ||
+        telemetry.gesture.rightEffect === 'BLUE'
+      )
+    }
+    if (state === 'REVERSAL_RED') {
+      return (
+        telemetry.gesture.leftEffect === 'RED' ||
+        telemetry.gesture.rightEffect === 'RED'
+      )
+    }
+    if (state === 'HOLLOW_PURPLE') {
+      return telemetry.gesture.hollowPurpleFlash
+    }
+    if (state === 'CROW_VANISH') {
+      return telemetry.gesture.crowHidden
+    }
+    return telemetry.vfxState === state
+  }
+
   return (
-    <div className="flex min-h-screen w-full flex-col bg-[#0B0D11] text-[#E6EAF0]">
+    <div className="flex h-screen w-full flex-col overflow-hidden bg-[#0B0D11] text-[#E6EAF0]">
       <IntroShutter />
 
-      <header className="flex h-11 items-center justify-between border-b border-white/[0.08] bg-[#0B0D11] px-4">
+      <header className="flex h-11 shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#0B0D11] px-4">
         <div className="flex items-center gap-3">
           <Aperture className="h-4 w-4 text-[#22D3EE]" />
           <span className="font-mono-tech text-xs font-semibold tracking-[0.28em]">
@@ -167,14 +246,14 @@ function StudioView() {
       </header>
 
       {telemetry.errorBanner && (
-        <div className="font-mono-tech flex items-center gap-2 border-b border-[#F43F5E]/40 bg-[#F43F5E]/10 px-4 py-2 text-xs text-[#F43F5E]">
+        <div className="font-mono-tech flex shrink-0 items-center gap-2 border-b border-[#F43F5E]/40 bg-[#F43F5E]/10 px-4 py-2 text-xs text-[#F43F5E]">
           <AlertTriangle className="h-4 w-4 shrink-0" />
           <span>{telemetry.errorBanner}</span>
         </div>
       )}
 
       <div className="flex flex-1 overflow-hidden">
-        <main className="flex flex-1 flex-col items-center justify-center gap-3 p-4">
+        <main className="flex flex-1 flex-col items-center justify-center gap-3 overflow-y-auto p-4">
           <div className="relative w-full max-w-[1120px] border border-white/[0.08] bg-black">
             <div className="aspect-video w-full">
               <canvas
@@ -195,6 +274,18 @@ function StudioView() {
                 </span>
               </div>
             )}
+
+            {telemetry.gesture.recording.active &&
+              telemetry.gesture.recording.countdown > 0 && (
+                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-[#0B0D11]/55">
+                  <span className="font-mono-tech text-xs tracking-[0.25em] text-[#A855F7]">
+                    HOLD POSE · {telemetry.gesture.recording.label.toUpperCase()}
+                  </span>
+                  <span className="font-mono-tech mt-1 text-6xl font-bold text-[#E6EAF0]">
+                    {telemetry.gesture.recording.countdown}
+                  </span>
+                </div>
+              )}
           </div>
 
           <div className="w-full max-w-[1120px]">
@@ -203,8 +294,8 @@ function StudioView() {
         </main>
 
         {drawerOpen && (
-          <aside className="flex w-72 shrink-0 flex-col gap-4 border-l border-white/[0.08] bg-[#0B0D11] p-4">
-            <section className="flex flex-col gap-2">
+          <aside className="flex w-80 shrink-0 flex-col gap-4 overflow-y-auto border-l border-white/[0.08] bg-[#0B0D11] p-4">
+            <section className="flex flex-col gap-1.5">
               <div className="font-mono-tech text-[10px] tracking-[0.2em] text-white/40">
                 CAMERA & VISION
               </div>
@@ -212,7 +303,7 @@ function StudioView() {
               <button
                 type="button"
                 onClick={() => pipelineRef.current?.setMirrored(!telemetry.mirrored)}
-                className="font-mono-tech flex items-center justify-between border border-white/[0.08] bg-[#11141B] px-3 py-2 text-xs transition hover:border-white/25"
+                className="font-mono-tech flex items-center justify-between border border-white/[0.08] bg-[#11141B] px-3 py-1.5 text-xs transition hover:border-white/25"
               >
                 <span className="flex items-center gap-2">
                   <FlipHorizontal2 className="h-3.5 w-3.5 text-[#22D3EE]" />
@@ -228,7 +319,7 @@ function StudioView() {
                 onClick={() =>
                   pipelineRef.current?.setShowDebugOverlay(!telemetry.showDebugOverlay)
                 }
-                className="font-mono-tech flex items-center justify-between border border-white/[0.08] bg-[#11141B] px-3 py-2 text-xs transition hover:border-white/25"
+                className="font-mono-tech flex items-center justify-between border border-white/[0.08] bg-[#11141B] px-3 py-1.5 text-xs transition hover:border-white/25"
               >
                 <span className="flex items-center gap-2">
                   <Eye className="h-3.5 w-3.5 text-[#22D3EE]" />
@@ -245,7 +336,7 @@ function StudioView() {
                 type="button"
                 disabled={!telemetry.cameraCapabilities.exposureSupported}
                 onClick={toggleExposureLock}
-                className="font-mono-tech flex items-center justify-between border border-white/[0.08] bg-[#11141B] px-3 py-2 text-xs transition hover:border-white/25 disabled:cursor-not-allowed disabled:opacity-45"
+                className="font-mono-tech flex items-center justify-between border border-white/[0.08] bg-[#11141B] px-3 py-1.5 text-xs transition hover:border-white/25 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <span className="flex items-center gap-2">
                   <Lock className="h-3.5 w-3.5 text-white/60" />
@@ -270,7 +361,7 @@ function StudioView() {
                 type="button"
                 disabled={!telemetry.cameraCapabilities.whiteBalanceSupported}
                 onClick={toggleWhiteBalanceLock}
-                className="font-mono-tech flex items-center justify-between border border-white/[0.08] bg-[#11141B] px-3 py-2 text-xs transition hover:border-white/25 disabled:cursor-not-allowed disabled:opacity-45"
+                className="font-mono-tech flex items-center justify-between border border-white/[0.08] bg-[#11141B] px-3 py-1.5 text-xs transition hover:border-white/25 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <span className="flex items-center gap-2">
                   <Lock className="h-3.5 w-3.5 text-white/60" />
@@ -292,23 +383,31 @@ function StudioView() {
               </button>
             </section>
 
-            <section className="flex flex-col gap-2">
+            <section className="flex flex-col gap-1.5">
               <div className="font-mono-tech text-[10px] tracking-[0.2em] text-white/40">
                 OVERRIDES
               </div>
 
-              <div className="grid grid-cols-1 gap-1.5">
+              <div className="grid grid-cols-1 gap-1">
                 {OVERRIDE_BUTTONS.map((item) => {
-                  const active = telemetry.vfxState === item.state
+                  const active = isOverrideActive(item.state)
                   return (
                     <button
                       key={item.key}
                       type="button"
                       onClick={() => {
-                        if (item.state === 'CROW_VANISH') {
-                          pipelineRef.current?.toggleCrowVanish()
-                        } else {
-                          pipelineRef.current?.setVfxState(item.state)
+                        const pipeline = pipelineRef.current
+                        if (!pipeline) return
+                        if (item.state === 'DOMAIN_VOID' || item.state === 'DOMAIN_SHRINE') {
+                          pipeline.setDomainOverride(item.state)
+                        } else if (item.state === 'LAPSE_BLUE') {
+                          pipeline.toggleBlueOverride()
+                        } else if (item.state === 'REVERSAL_RED') {
+                          pipeline.toggleRedOverride()
+                        } else if (item.state === 'HOLLOW_PURPLE') {
+                          pipeline.triggerHollowPurpleBurst()
+                        } else if (item.state === 'CROW_VANISH') {
+                          pipeline.toggleCrowVanish()
                         }
                       }}
                       className="font-mono-tech flex items-center justify-between border px-3 py-1.5 text-xs transition"
@@ -326,7 +425,9 @@ function StudioView() {
               </div>
             </section>
 
-            <section className="mt-auto flex flex-col gap-2 border-t border-white/[0.08] pt-3">
+            <GestureRecorder telemetry={telemetry} pipeline={pipelineInstance} />
+
+            <section className="mt-auto flex flex-col gap-1.5 border-t border-white/[0.08] pt-3">
               <button
                 type="button"
                 onClick={() => pipelineRef.current?.startBackgroundCapture()}

@@ -16,12 +16,16 @@ const STATE_BADGE: Record<VfxState, { label: string; color: string }> = {
 
 export function TelemetryStrip({ telemetry }: TelemetryStripProps) {
   const badge = STATE_BADGE[telemetry.vfxState]
+  const { gesture } = telemetry
   const fpsColor =
     telemetry.fps >= 50
       ? 'text-[#22D3EE]'
       : telemetry.fps >= 30
         ? 'text-[#F59E0B]'
         : 'text-[#F43F5E]'
+
+  const hasBlue = gesture.leftEffect === 'BLUE' || gesture.rightEffect === 'BLUE'
+  const hasRed = gesture.leftEffect === 'RED' || gesture.rightEffect === 'RED'
 
   return (
     <div className="font-mono-tech flex flex-wrap items-center justify-between gap-3 border border-white/[0.08] bg-[#11141B] px-3.5 py-2 text-[11px] tracking-wider text-[#9CA3AF]">
@@ -91,7 +95,27 @@ export function TelemetryStrip({ telemetry }: TelemetryStripProps) {
         </div>
       </div>
 
-      <div className="flex items-center gap-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        {hasBlue && (
+          <span className="border border-[#22D3EE]/50 bg-[#22D3EE]/15 px-1.5 py-0.5 text-[10px] text-[#22D3EE]">
+            BLUE
+          </span>
+        )}
+        {hasRed && (
+          <span className="border border-[#F43F5E]/50 bg-[#F43F5E]/15 px-1.5 py-0.5 text-[10px] text-[#F43F5E]">
+            RED
+          </span>
+        )}
+        {gesture.crowHidden && (
+          <span className="border border-[#F43F5E]/50 bg-[#F43F5E]/15 px-1.5 py-0.5 text-[10px] text-[#F43F5E]">
+            CROW HIDDEN
+          </span>
+        )}
+        {gesture.hollowPurpleFlash && (
+          <span className="border border-[#A855F7]/70 bg-[#A855F7]/25 px-1.5 py-0.5 text-[10px] text-[#A855F7]">
+            PURPLE MERGE
+          </span>
+        )}
         {telemetry.hasBackgroundPlate && (
           <span className="border border-white/[0.08] px-1.5 py-0.5 text-[10px] text-[#E6EAF0]">
             PLATE OK

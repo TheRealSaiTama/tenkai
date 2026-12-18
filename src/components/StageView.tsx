@@ -24,11 +24,11 @@ export function StageView() {
 
     const onKeyDown = (event: KeyboardEvent): void => {
       const key = event.key.toLowerCase()
-      if (key === '1') pipeline.setVfxState('DOMAIN_VOID')
-      else if (key === '2') pipeline.setVfxState('DOMAIN_SHRINE')
-      else if (key === '3') pipeline.setVfxState('LAPSE_BLUE')
-      else if (key === '4') pipeline.setVfxState('REVERSAL_RED')
-      else if (key === '5') pipeline.setVfxState('HOLLOW_PURPLE')
+      if (key === '1') pipeline.setDomainOverride('DOMAIN_VOID')
+      else if (key === '2') pipeline.setDomainOverride('DOMAIN_SHRINE')
+      else if (key === '3') pipeline.toggleBlueOverride()
+      else if (key === '4') pipeline.toggleRedOverride()
+      else if (key === '5') pipeline.triggerHollowPurpleBurst()
       else if (key === '6') pipeline.toggleCrowVanish()
       else if (key === 'b') pipeline.startBackgroundCapture()
       else if (key === 'r') pipeline.resetState()
